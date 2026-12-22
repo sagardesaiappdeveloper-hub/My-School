@@ -1,0 +1,6 @@
+{
+  "name": "Magic Moment",
+  "description": "Memories That Last Forever — आठवणींचे क्षण... मैत्रीचा अनमोल ठेवा! A Royal Purple & Golden photo memories album, restoration studio, and musical slideshow in Marathi, Hindi, and English.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, Square } from 'lucide-react';
 import type { Language } from '../types';
+import { getAuthJsonHeaders } from '../utils/firebase';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -197,9 +198,10 @@ export function VoiceInputButton({
     setPhase('transcribing');
     try {
       const audioBase64 = await blobToBase64(blob);
+      const authHeaders = await getAuthJsonHeaders();
       const res = await fetch('/api/transcribe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           audioBase64,
           mimeType: mimeType || blob.type || 'audio/webm',

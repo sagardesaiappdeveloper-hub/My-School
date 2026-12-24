@@ -3,6 +3,7 @@ import { FileSpreadsheet, FileText, ImageUp, Loader2, Trash2, X } from 'lucide-r
 import * as XLSX from 'xlsx';
 import type { Translations } from '../i18n';
 import type { FriendContact, Language } from '../types';
+import { getAuthJsonHeaders } from '../utils/firebase';
 import { optimizeImageFile } from '../utils/mediaOptimizer';
 import { sanitizeBirthDate, sanitizePhoneDigits, sanitizePlainText } from '../utils/security';
 import { VoiceInputButton } from './VoiceInputButton';
@@ -218,9 +219,10 @@ export function FriendImportModal({ language, t, onImport, onClose, onNotify }: 
       const imageBase64 = await blobToBase64(optimized.blob);
       URL.revokeObjectURL(optimized.previewUrl);
 
+      const authHeaders = await getAuthJsonHeaders();
       const res = await fetch('/api/extract-friends', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           imageBase64,
           mimeType: optimized.mimeType === 'image/webp' ? 'image/webp' : 'image/jpeg',

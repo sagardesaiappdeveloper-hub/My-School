@@ -145,6 +145,12 @@ export function isUserSubscribed(endpoint?: string, uid?: string): boolean {
   return false;
 }
 
+export function getSubscriptionOwner(endpoint: string): string | null {
+  const store = loadStore();
+  const match = store.subscriptions.find((s) => s.endpoint === endpoint);
+  return match ? match.uid : null;
+}
+
 export function upsertSubscription(record: PushSubscriptionRecord) {
   const store = loadStore();
   const idx = store.subscriptions.findIndex((s) => s.endpoint === record.endpoint);

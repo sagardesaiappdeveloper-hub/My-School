@@ -1,8 +1,10 @@
 import type { MemoryItem } from '../types';
+import { getAuthJsonHeaders } from './firebase';
 import { fetchDriveMediaBlobUrl } from './googleDrive';
 
 const AUTO_ORIENT_PREF_KEY = 'magic_moment_auto_orient_v1';
 const AUTO_ORIENT_CHECKED_KEY = 'magic_moment_auto_orient_checked_v1';
+const AUTO_ORIENT_MANUAL_KEY = 'magic_moment_manual_orient_v1';
 
 export type RotationDeg = 0 | 90 | 180 | 270;
 
@@ -42,6 +44,28 @@ export function markOrientChecked(ids: string[]): void {
     // Keep bounded so localStorage stays tiny
     const trimmed = Array.from(current).slice(-1000);
     localStorage.setItem(AUTO_ORIENT_CHECKED_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getManualOrientIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(AUTO_ORIENT_MANUAL_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function markManualOrientLocked(id: string): void {
+  try {
+    const current = getManualOrientIds();
+    current.add(id);
+    const trimmed = Array.from(current).slice(-1000);
+    localStorage.setItem(AUTO_ORIENT_MANUAL_KEY, JSON.stringify(trimmed));
   } catch {
     // Ignore storage errors
   }
@@ -130,9 +154,10 @@ export async function detectImageRotationFromBlob(blob: Blob): Promise<RotationD
   const compact = await blobToSmallJpegBase64(blob);
   if (!compact) return 0;
   try {
+    const authHeaders = await getAuthJsonHeaders();
     const res = await fetch('/api/detect-orientation', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         imageBase64: compact.base64,
         mimeType: compact.mimeType,
@@ -173,9 +198,10 @@ export async function detectMemoryRotation(
   if (memory.driveFileId) {
     const thumbUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(memory.driveFileId)}&sz=w640`;
     try {
+      const authHeaders = await getAuthJsonHeaders();
       const res = await fetch('/api/detect-orientation', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ imageUrl: thumbUrl }),
       });
       if (res.ok) {

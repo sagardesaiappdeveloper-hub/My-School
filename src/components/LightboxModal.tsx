@@ -563,10 +563,10 @@ export function LightboxModal({
               type="button"
               onClick={() => onRotate(memory)}
               aria-label={rotateLabel}
-              className="flex items-center gap-1 rounded-full border border-white/15 bg-black/55 px-3 py-1.5 text-xs font-medium text-[#FAF5E9] backdrop-blur-sm hover:bg-[#2B1A4D] cursor-pointer"
+              className="flex items-center gap-1.5 rounded-full border border-[#E5B84B]/35 bg-black/55 px-3 py-1.5 text-xs font-medium text-[#FAF5E9] backdrop-blur-sm hover:bg-[#2B1A4D] cursor-pointer whitespace-nowrap"
             >
               <RotateCw className="h-3.5 w-3.5 text-[#E5B84B]" />
-              <span className="hidden sm:inline">{rotateLabel}</span>
+              <span>{rotateLabel}</span>
             </button>
           )}
 

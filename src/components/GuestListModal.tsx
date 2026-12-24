@@ -15,6 +15,7 @@ import * as XLSX from 'xlsx';
 import mammoth from 'mammoth';
 import type { FamilyEvent, InviteeRecord, Language } from '../types';
 import { fetchEventInvitees, replaceEventInvitees } from '../utils/eventsStore';
+import { getAuthJsonHeaders } from '../utils/firebase';
 import { sanitizePhoneDigits, sanitizePlainText } from '../utils/security';
 import { MarathiInput } from './MarathiInput';
 
@@ -243,9 +244,10 @@ export function GuestListModal({
               : ext === 'png'
                 ? 'image/png'
                 : 'image/webp';
+        const authHeaders = await getAuthJsonHeaders();
         const res = await fetch('/api/extract-invitees', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders,
           body: JSON.stringify({ fileBase64: base64, mimeType }),
         });
         const ct = res.headers.get('content-type') || '';

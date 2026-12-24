@@ -74,3 +74,11 @@ export async function testFirestoreConnection(): Promise<void> {
     }
   }
 }
+
+export async function getAuthJsonHeaders(): Promise<Record<string, string>> {
+  const token = await auth.currentUser?.getIdToken().catch(() => '');
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}

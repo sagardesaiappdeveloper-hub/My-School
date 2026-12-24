@@ -124,7 +124,9 @@ import {
   clearCheckedOrientIds,
   detectMemoryRotation,
   getCheckedOrientIds,
+  getManualOrientIds,
   loadAutoOrientEnabled,
+  markManualOrientLocked,
   markOrientChecked,
   saveAutoOrientEnabled,
 } from './utils/autoOrient';
@@ -421,14 +423,14 @@ export default function App() {
     }
   }, [token, user, needsAuth, isVerifiedAdmin, sessionMode]);
 
-  // Keep server-side birthday & event snapshot fresh for background Web Push reminders
+  // Keep server-side birthday & event snapshot fresh for background Web Push reminders (Admin authoritative sync)
   useEffect(() => {
-    if (!user || needsAuth || (friends.length === 0 && events.length === 0)) return;
+    if (!user || needsAuth || !isVerifiedAdmin || (friends.length === 0 && events.length === 0)) return;
     const timer = window.setTimeout(() => {
       void syncBirthdaysToServer(friends, events);
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [user, needsAuth, friends, events]);
+  }, [user, needsAuth, isVerifiedAdmin, friends, events]);
 
   const handleGoogleLogin = async (intent: LoginIntent) => {
     setIsLoggingIn(true);
@@ -793,24 +795,35 @@ export default function App() {
   };
 
   const handleRotateMemory = async (memory: MemoryItem) => {
-    if (!user || !isActiveAdmin) return;
-    const nextRotation = (((memory.rotation ?? 0) + 90) % 360);
+    if (!user || (!isActiveAdmin && memory.ownerUid !== user.uid)) return;
+    const prevRotation = memory.rotation ?? 0;
+    const nextRotation = (prevRotation + 90) % 360;
     const updated: MemoryItem = { ...memory, rotation: nextRotation };
+    markManualOrientLocked(memory.id);
+    markOrientChecked([memory.id]);
     setMemories((prev) => prev.map((m) => (m.id === memory.id ? updated : m)));
     try {
-      await updateSharedMemory(updated, true);
+      await updateSharedMemory(updated, isActiveAdmin);
       if (token && memory.ownerUid === user.uid) {
         await updateDriveMemoryMetadata(token, updated).catch(() => undefined);
       }
       notify(
         language === 'mr'
-          ? `सरळ केले (${nextRotation}°) आणि शेअर्ड अल्बममध्ये सेव्ह झाले!`
+          ? `फोटो ${nextRotation}° फिरवून कायमचा सेव्ह केला! आता तो असाच राहील.`
           : language === 'hi'
-            ? `सीधा किया (${nextRotation}°) और शेयर्ड एल्बम में सेव हुआ!`
-            : `Rotated to ${nextRotation}° and saved.`
+            ? `फोटो ${nextRotation}° घुमाकर स्थायी रूप से सेव किया गया!`
+            : `Rotated to ${nextRotation}° and saved permanently.`
       );
     } catch (err) {
+      setMemories((prev) => prev.map((m) => (m.id === memory.id ? { ...m, rotation: prevRotation } : m)));
       if (err instanceof DriveAuthError) handleSessionExpired();
+      else {
+        notify(
+          language === 'mr'
+            ? 'फोटो फिरवलेला बदल सेव्ह करताना अडचण आली. कृपया पुन्हा प्रयत्न करा.'
+            : 'Could not save rotation. Please try again.'
+        );
+      }
     }
   };
 
@@ -837,19 +850,26 @@ export default function App() {
 
   const handleAutoStraightenPhotos = useCallback(
     async (forceAll = false) => {
-      if (!isActiveAdmin || !token || autoOrientRunningRef.current) return;
+      if (!isActiveAdmin || autoOrientRunningRef.current) return;
       const photoList = memories.filter((m) => m.mediaType !== 'video');
       if (photoList.length === 0) return;
 
       const checked = forceAll ? new Set<string>() : getCheckedOrientIds();
+      const manualLocked = getManualOrientIds();
       if (forceAll) clearCheckedOrientIds();
-      const targets = photoList.filter((m) => !checked.has(m.id));
+
+      // Never overwrite photos that are already straightened manually or already rotated in Firestore
+      const targets = photoList.filter(
+        (m) => !manualLocked.has(m.id) && (m.rotation ?? 0) === 0 && !checked.has(m.id)
+      );
       if (targets.length === 0) {
         if (forceAll) {
           notify(
             language === 'mr'
-              ? 'सर्व फोटो आधीच तपासले आहेत.'
-              : 'All photos have already been checked.'
+              ? 'सर्व फोटो आधीच तपासले आहेत किंवा सरळ करून सेव्ह केले आहेत!'
+              : language === 'hi'
+                ? 'सभी फोटो पहले से सीधे और सेव हैं!'
+                : 'All photos are already checked or saved upright.'
           );
         }
         return;
@@ -865,16 +885,16 @@ export default function App() {
           const mem = targets[i];
           setAutoOrientProgress({ done: i + 1, total: targets.length });
           const isOwner = Boolean(user?.uid && mem.ownerUid && mem.ownerUid === user.uid);
-          const detected = await detectMemoryRotation(mem, token, isOwner);
+          const detected = await detectMemoryRotation(mem, token || null, isOwner);
           if (detected === null) continue;
           checkedNow.push(mem.id);
-          if (detected !== (mem.rotation ?? 0)) {
+          if (detected !== 0 && detected !== (mem.rotation ?? 0)) {
             const nextRotation = detected;
             const updated: MemoryItem = { ...mem, rotation: nextRotation };
             setMemories((prev) => prev.map((m) => (m.id === mem.id ? updated : m)));
             try {
               await updateSharedMemory(updated, true);
-              if (isOwner) {
+              if (token && isOwner) {
                 await updateDriveMemoryMetadata(token, updated).catch(() => undefined);
               }
               fixedCount += 1;
@@ -888,9 +908,9 @@ export default function App() {
           notify(
             fixedCount > 0
               ? language === 'mr'
-                ? `${fixedCount} आडवे फोटो आपोआप सरळ करून सेव्ह केले!`
+                ? `${fixedCount} आडवे फोटो आपोआप सरळ करून कायमचे सेव्ह केले!`
                 : language === 'hi'
-                  ? `${fixedCount} टेढ़े फोटो अपने आप सीधे करके सेव किए!`
+                  ? `${fixedCount} टेढ़े फोटो अपने आप सीधे करके स्थायी रूप से सेव किए!`
                   : `Automatically straightened and saved ${fixedCount} photo(s).`
               : language === 'mr'
                 ? 'सर्व फोटो आधीच सरळ आहेत!'
@@ -907,17 +927,24 @@ export default function App() {
     [isActiveAdmin, language, memories, notify, token, user?.uid]
   );
 
-  // Gently scan unchecked photos in the background when Admin opens the gallery with auto-straighten ON
+  // Gently scan unchecked upright-unknown photos in the background when Admin opens the gallery with auto-straighten ON
   useEffect(() => {
-    if (!autoStraighten || !isActiveAdmin || !token || loadingDrive || memories.length === 0) return;
+    if (!autoStraighten || !isActiveAdmin || loadingDrive || memories.length === 0) return;
     const checked = getCheckedOrientIds();
-    const hasUnchecked = memories.some((m) => m.mediaType !== 'video' && !checked.has(m.id));
+    const manualLocked = getManualOrientIds();
+    const hasUnchecked = memories.some(
+      (m) =>
+        m.mediaType !== 'video' &&
+        (m.rotation ?? 0) === 0 &&
+        !manualLocked.has(m.id) &&
+        !checked.has(m.id)
+    );
     if (!hasUnchecked || autoOrientRunningRef.current) return;
     const timer = window.setTimeout(() => {
       void handleAutoStraightenPhotos(false);
-    }, 1200);
+    }, 1500);
     return () => window.clearTimeout(timer);
-  }, [autoStraighten, handleAutoStraightenPhotos, isActiveAdmin, loadingDrive, memories, token]);
+  }, [autoStraighten, handleAutoStraightenPhotos, isActiveAdmin, loadingDrive, memories]);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || !user || !isActiveAdmin) return;
@@ -1900,6 +1927,7 @@ export default function App() {
           onToggleAutoStraighten={handleToggleAutoStraighten}
           autoOrientProgress={autoOrientProgress}
           onRunAutoStraighten={() => void handleAutoStraightenPhotos(true)}
+          onRotateMemory={(mem) => void handleRotateMemory(mem)}
         />
         )}
 

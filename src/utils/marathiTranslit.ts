@@ -3,6 +3,7 @@
  * Handles common Marathi words accurately and converts general phonetic words.
  * Also provides an optional server-side Gemini refinement helper.
  */
+import { getAuthJsonHeaders } from './firebase';
 
 const COMMON_WORDS: Record<string, string> = {
   namaskar: 'नमस्कार',
@@ -356,9 +357,10 @@ export async function aiTransliterateMarathi(text: string): Promise<string> {
   const trimmed = text.trim();
   if (!trimmed || !/[a-zA-Z]/.test(trimmed)) return text;
   try {
+    const authHeaders = await getAuthJsonHeaders();
     const res = await fetch('/api/transliterate', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ text: trimmed }),
     });
     const ct = res.headers.get('content-type') || '';

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -8,6 +9,7 @@ import {
   broadcastPush,
   checkAndSendDailyReminders,
   getPublicVapidKey,
+  getSubscriptionOwner,
   getSubscriptionStats,
   getTodaysBirthdayNames,
   removeSubscription,
@@ -153,10 +155,26 @@ function readBearerToken(req: express.Request): string {
 function isValidPushEndpoint(raw: string): boolean {
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === 'https:' && parsed.hostname.length > 0 && raw.length <= 2048;
+    if (parsed.protocol !== 'https:' || raw.length > 2048) return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'fcm.googleapis.com' ||
+      host === 'android.googleapis.com' ||
+      host === 'web.push.apple.com' ||
+      host.endsWith('.push.apple.com') ||
+      host.endsWith('.push.services.mozilla.com') ||
+      host.endsWith('.notify.windows.com')
+    );
   } catch {
     return false;
   }
+}
+
+function safeSecretEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 async function createServer() {
@@ -244,6 +262,10 @@ async function createServer() {
 
   app.post('/api/extract-friends', async (req, res) => {
     try {
+      const caller = await verifyFirebaseIdToken(readBearerToken(req));
+      if (!caller) {
+        return res.status(401).json({ error: 'Authentication required.' });
+      }
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return res.status(503).json({
@@ -356,6 +378,10 @@ async function createServer() {
 
   app.post('/api/transcribe', async (req, res) => {
     try {
+      const caller = await verifyFirebaseIdToken(readBearerToken(req));
+      if (!caller) {
+        return res.status(401).json({ error: 'Authentication required.' });
+      }
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return res.status(503).json({
@@ -445,6 +471,10 @@ async function createServer() {
   // Phonetic Roman-to-Devanagari Marathi transliteration helper (Gemini polished)
   app.post('/api/transliterate', async (req, res) => {
     try {
+      const caller = await verifyFirebaseIdToken(readBearerToken(req));
+      if (!caller) {
+        return res.status(401).json({ error: 'Authentication required.' });
+      }
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return res.status(503).json({ error: 'API key is not configured.' });
@@ -472,6 +502,10 @@ async function createServer() {
   // Extract guest/invitee rows from PDF documents or photos (OCR) in Marathi/Hindi/English
   app.post('/api/extract-invitees', async (req, res) => {
     try {
+      const caller = await verifyFirebaseIdToken(readBearerToken(req));
+      if (!caller) {
+        return res.status(401).json({ error: 'Authentication required.' });
+      }
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return res.status(503).json({
@@ -597,6 +631,10 @@ async function createServer() {
   // Detect clockwise rotation (0 | 90 | 180 | 270) needed to display a sideways photo upright
   app.post('/api/detect-orientation', async (req, res) => {
     try {
+      const caller = await verifyFirebaseIdToken(readBearerToken(req));
+      if (!caller) {
+        return res.status(401).json({ error: 'Authentication required.' });
+      }
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return res.status(503).json({ error: 'API key is not configured.' });
@@ -778,14 +816,18 @@ async function createServer() {
     if (!isValidPushEndpoint(endpoint)) {
       return res.status(400).json({ error: 'Invalid endpoint.' });
     }
+    const ownerUid = getSubscriptionOwner(endpoint);
+    if (ownerUid && ownerUid !== user.uid && !user.isAdmin) {
+      return res.status(403).json({ error: 'Not allowed to remove another member subscription.' });
+    }
     removeSubscription(endpoint);
     return res.json({ ok: true });
   });
 
   app.post('/api/push/sync-birthdays', async (req, res) => {
     const user = await verifyFirebaseIdToken(readBearerToken(req));
-    if (!user) {
-      return res.status(401).json({ error: 'Authentication required.' });
+    if (!user || !user.isAdmin) {
+      return res.status(403).json({ error: 'Admin access required.' });
     }
     const body = req.body as {
       birthdays?: unknown;
@@ -806,6 +848,10 @@ async function createServer() {
     const endpoint = typeof body?.endpoint === 'string' ? body.endpoint.trim() : '';
     if (!isValidPushEndpoint(endpoint)) {
       return res.status(400).json({ error: 'Invalid push endpoint.' });
+    }
+    const ownerUid = getSubscriptionOwner(endpoint);
+    if (!ownerUid || (ownerUid !== user.uid && !user.isAdmin)) {
+      return res.status(403).json({ error: 'Subscription does not belong to this account.' });
     }
     const result = await sendPushToEndpoint(endpoint, {
       title: 'Magic Moment 🎂 टेस्ट नोटिफिकेशन',
@@ -858,7 +904,7 @@ async function createServer() {
   app.post('/api/push/trigger-daily', async (req, res) => {
     const configuredSecret = (process.env.CRON_SECRET || '').trim();
     const suppliedSecret = String(req.headers['x-cron-secret'] || '').trim();
-    const secretOk = Boolean(configuredSecret && suppliedSecret && suppliedSecret === configuredSecret);
+    const secretOk = safeSecretEqual(configuredSecret, suppliedSecret);
     if (!secretOk) {
       const user = await verifyFirebaseIdToken(readBearerToken(req));
       if (!user || !user.isAdmin) {

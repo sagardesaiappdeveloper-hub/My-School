@@ -29,6 +29,7 @@ interface MemoryGalleryProps {
   onChangeMediaType?: (type: 'image' | 'video') => void;
   hideMediaTabs?: boolean;
   onStartPhotoSlideshow?: () => void;
+  onRotateMemory?: (memory: MemoryItem) => void;
 }
 
 const CATEGORIES: MemoryCategory[] = ['all', 'classroom', 'picnic', 'farewell', 'festivals', 'reunion'];
@@ -56,6 +57,7 @@ export function MemoryGallery({
   onChangeMediaType,
   hideMediaTabs = false,
   onStartPhotoSlideshow,
+  onRotateMemory,
 }: MemoryGalleryProps) {
   const [activeCategory, setActiveCategory] = useState<MemoryCategory>('all');
   const [internalMediaType, setInternalMediaType] = useState<'image' | 'video'>('image');
@@ -161,6 +163,38 @@ export function MemoryGallery({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
+          {mediaType === 'image' && isAdmin && photoCount > 0 && onRunAutoStraighten && (
+            <button
+              type="button"
+              disabled={Boolean(autoOrientProgress)}
+              onClick={onRunAutoStraighten}
+              className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/45 bg-[#1A0F30] px-3.5 py-2 text-xs font-semibold text-[#F7E19C] transition-colors hover:bg-[#2B1A4D] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {autoOrientProgress ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>
+                    {language === 'mr'
+                      ? `सरळ करत आहे ${autoOrientProgress.done}/${autoOrientProgress.total}`
+                      : language === 'hi'
+                        ? `सीधा कर रहे हैं ${autoOrientProgress.done}/${autoOrientProgress.total}`
+                        : `Checking ${autoOrientProgress.done}/${autoOrientProgress.total}`}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <RotateCw className="h-3.5 w-3.5 text-[#E5B84B]" />
+                  <span>
+                    {language === 'mr'
+                      ? 'आडवे फोटो सरळ करा'
+                      : language === 'hi'
+                        ? 'टेढ़े फोटो सीधे करें'
+                        : 'Fix sideways photos'}
+                  </span>
+                </>
+              )}
+            </button>
+          )}
           {mediaType === 'image' && photoCount > 0 && onStartPhotoSlideshow && (
             <button
               type="button"
@@ -341,39 +375,6 @@ export function MemoryGallery({
                         : 'Auto-straighten: OFF'}
                 </span>
               </button>
-
-              {memories.some((m) => m.mediaType !== 'video') && (
-                <button
-                  type="button"
-                  disabled={Boolean(autoOrientProgress)}
-                  onClick={onRunAutoStraighten}
-                  className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/30 bg-[#1A0F30] px-3 py-2 text-xs font-medium text-[#F7E19C] transition-colors hover:bg-[#281847] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {autoOrientProgress ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>
-                        {language === 'mr'
-                          ? `सरळ करत आहे ${autoOrientProgress.done}/${autoOrientProgress.total}`
-                          : language === 'hi'
-                            ? `सीधा कर रहे हैं ${autoOrientProgress.done}/${autoOrientProgress.total}`
-                            : `Checking ${autoOrientProgress.done}/${autoOrientProgress.total}`}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <RotateCw className="h-3.5 w-3.5" />
-                      <span>
-                        {language === 'mr'
-                          ? 'आडवे फोटो सरळ करा'
-                          : language === 'hi'
-                            ? 'टेढ़े फोटो सीधे करें'
-                            : 'Fix sideways photos'}
-                      </span>
-                    </>
-                  )}
-                </button>
-              )}
             </div>
           )}
         </div>
@@ -594,6 +595,17 @@ export function MemoryGallery({
                           className={`h-4 w-4 ${item.isFavorite ? 'fill-[#E5B84B] text-[#E5B84B]' : ''}`}
                         />
                       </button>
+                      {isAdmin && item.mediaType !== 'video' && onRotateMemory && (
+                        <button
+                          type="button"
+                          onClick={() => onRotateMemory(item)}
+                          aria-label={language === 'mr' ? '90° फिरवा' : language === 'hi' ? '90° घुमाएँ' : 'Rotate 90°'}
+                          title={language === 'mr' ? '90° फिरवा (कायमचे सेव्ह)' : language === 'hi' ? '90° घुमाएँ (स्थायी सेव)' : 'Rotate 90° & save'}
+                          className="rounded-md p-2 text-[#F2CF73] transition-colors hover:bg-[#2B1A4D] hover:text-[#FAF5E9] cursor-pointer"
+                        >
+                          <RotateCw className="h-4 w-4" />
+                        </button>
+                      )}
                       {isAdmin && (
                         <>
                           <button

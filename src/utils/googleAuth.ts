@@ -31,11 +31,13 @@ export function savePreferredSessionMode(mode: 'admin' | 'member') {
   }
 }
 
-export function loadPreferredSessionMode(): 'admin' | 'member' {
+export function loadPreferredSessionMode(): 'admin' | 'member' | null {
   try {
-    return localStorage.getItem(SESSION_MODE_KEY) === 'admin' ? 'admin' : 'member';
+    const val = localStorage.getItem(SESSION_MODE_KEY);
+    if (val === 'admin' || val === 'member') return val;
+    return null;
   } catch {
-    return 'member';
+    return null;
   }
 }
 

@@ -558,7 +558,7 @@ export function LightboxModal({
             </button>
           )}
 
-          {isAdmin && onRotate && !isVideo && (
+          {onRotate && !isVideo && (
             <button
               type="button"
               onClick={() => onRotate(memory)}

@@ -30,6 +30,7 @@ interface MemoryGalleryProps {
   hideMediaTabs?: boolean;
   onStartPhotoSlideshow?: () => void;
   onRotateMemory?: (memory: MemoryItem) => void;
+  currentUid?: string;
 }
 
 const CATEGORIES: MemoryCategory[] = ['all', 'classroom', 'picnic', 'farewell', 'festivals', 'reunion'];
@@ -58,6 +59,7 @@ export function MemoryGallery({
   hideMediaTabs = false,
   onStartPhotoSlideshow,
   onRotateMemory,
+  currentUid = '',
 }: MemoryGalleryProps) {
   const [activeCategory, setActiveCategory] = useState<MemoryCategory>('all');
   const [internalMediaType, setInternalMediaType] = useState<'image' | 'video'>('image');
@@ -595,7 +597,9 @@ export function MemoryGallery({
                           className={`h-4 w-4 ${item.isFavorite ? 'fill-[#E5B84B] text-[#E5B84B]' : ''}`}
                         />
                       </button>
-                      {isAdmin && item.mediaType !== 'video' && onRotateMemory && (
+                      {(isAdmin || (currentUid && item.ownerUid === currentUid)) &&
+                        item.mediaType !== 'video' &&
+                        onRotateMemory && (
                         <button
                           type="button"
                           onClick={() => onRotateMemory(item)}

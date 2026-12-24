@@ -395,7 +395,7 @@ export default function App() {
                 signedInUser.email?.toLowerCase() === 'sagardesaiappdeveloper@gmail.com'
             );
           }
-          const activeMode = verifiedAdmin && preferredMode === 'admin' ? 'admin' : 'member';
+          const activeMode = verifiedAdmin && preferredMode !== 'member' ? 'admin' : 'member';
           setIsVerifiedAdmin(verifiedAdmin);
           setSessionMode(activeMode);
           setViewRole(activeMode === 'admin' ? 'admin' : 'member');
@@ -1606,6 +1606,7 @@ export default function App() {
                     onClick={() => {
                       setSessionMode('admin');
                       setViewRole('admin');
+                      savePreferredSessionMode('admin');
                     }}
                     className="rounded border border-[#E5B84B]/35 px-2 py-0.5 text-[11px] text-[#F2CF73] hover:bg-[#E5B84B]/10 cursor-pointer whitespace-nowrap"
                   >
@@ -1892,6 +1893,7 @@ export default function App() {
           t={t}
           loading={loadingDrive}
           isAdmin={effectiveRole === 'admin'}
+          currentUid={user?.uid || ''}
           activeMediaType={
             activePage === 'videos'
               ? 'video'
@@ -2134,7 +2136,11 @@ export default function App() {
               setEditingMemory(mem);
               setFormOpen(true);
             }}
-            onRotate={(mem) => void handleRotateMemory(mem)}
+            onRotate={
+              effectiveRole === 'admin' || (user?.uid && activeLightbox.ownerUid === user.uid)
+                ? (mem) => void handleRotateMemory(mem)
+                : undefined
+            }
             onDeleteRequest={(mem) => setDeleteTarget(mem)}
           />
         )}

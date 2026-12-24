@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Calendar, Check, Heart, LayoutGrid, List, Pencil, Play, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Calendar, Check, Heart, Images, LayoutGrid, List, Loader2, Maximize2, Pencil, Play, RotateCw, Search, SlidersHorizontal, Trash2, Video, X } from 'lucide-react';
 import type { Translations } from '../i18n';
 import type { Language, MemoryCategory, MemoryItem } from '../types';
 import { formatBytes } from '../utils/mediaOptimizer';
@@ -21,6 +21,14 @@ interface MemoryGalleryProps {
   onApproveMemory?: (id: string) => void;
   onRejectMemory?: (id: string) => void;
   onNotify?: (msg: string) => void;
+  autoStraighten?: boolean;
+  onToggleAutoStraighten?: () => void;
+  autoOrientProgress?: { done: number; total: number } | null;
+  onRunAutoStraighten?: () => void;
+  activeMediaType?: 'image' | 'video';
+  onChangeMediaType?: (type: 'image' | 'video') => void;
+  hideMediaTabs?: boolean;
+  onStartPhotoSlideshow?: () => void;
 }
 
 const CATEGORIES: MemoryCategory[] = ['all', 'classroom', 'picnic', 'farewell', 'festivals', 'reunion'];
@@ -40,12 +48,42 @@ export function MemoryGallery({
   onApproveMemory,
   onRejectMemory,
   onNotify,
+  autoStraighten = true,
+  onToggleAutoStraighten,
+  autoOrientProgress = null,
+  onRunAutoStraighten,
+  activeMediaType,
+  onChangeMediaType,
+  hideMediaTabs = false,
+  onStartPhotoSlideshow,
 }: MemoryGalleryProps) {
   const [activeCategory, setActiveCategory] = useState<MemoryCategory>('all');
-  const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'video'>('all');
+  const [internalMediaType, setInternalMediaType] = useState<'image' | 'video'>('image');
   const [searchQuery, setSearchQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'timeline'>('grid');
+
+  const mediaType = activeMediaType ?? internalMediaType;
+  const setMediaType = (next: 'image' | 'video') => {
+    if (onChangeMediaType) onChangeMediaType(next);
+    else setInternalMediaType(next);
+  };
+
+  const photoCount = useMemo(
+    () =>
+      memories.filter(
+        (item) => (isAdmin || (item.approvalStatus || 'approved') === 'approved') && (item.mediaType ?? 'image') !== 'video'
+      ).length,
+    [memories, isAdmin]
+  );
+
+  const videoCount = useMemo(
+    () =>
+      memories.filter(
+        (item) => (isAdmin || (item.approvalStatus || 'approved') === 'approved') && item.mediaType === 'video'
+      ).length,
+    [memories, isAdmin]
+  );
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -53,7 +91,7 @@ export function MemoryGallery({
       if (!isAdmin && (item.approvalStatus || 'approved') !== 'approved') return false;
       if (activeCategory !== 'all' && item.category !== activeCategory) return false;
       const itemType = item.mediaType ?? 'image';
-      if (mediaFilter !== 'all' && itemType !== mediaFilter) return false;
+      if (itemType !== mediaType) return false;
       if (favoritesOnly && !item.isFavorite) return false;
       if (!q) return true;
       const haystack = [
@@ -68,7 +106,7 @@ export function MemoryGallery({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [memories, isAdmin, activeCategory, mediaFilter, favoritesOnly, searchQuery, language]);
+  }, [memories, isAdmin, activeCategory, mediaType, favoritesOnly, searchQuery, language]);
 
   const timelineGroups = useMemo(() => {
     const map = new Map<string, MemoryItem[]>();
@@ -82,47 +120,130 @@ export function MemoryGallery({
   }, [filtered]);
 
   const hasActiveFilters =
-    activeCategory !== 'all' || mediaFilter !== 'all' || favoritesOnly || searchQuery.trim().length > 0;
+    activeCategory !== 'all' || favoritesOnly || searchQuery.trim().length > 0;
+
+  const sectionTitle =
+    mediaType === 'video'
+      ? language === 'mr'
+        ? 'व्हिडिओ गॅलरी'
+        : language === 'hi'
+          ? 'वीडियो गैलरी'
+          : 'Video Gallery'
+      : language === 'mr'
+        ? 'फोटो गॅलरी'
+        : language === 'hi'
+          ? 'फोटो गैलरी'
+          : 'Photo Gallery';
+
+  const sectionSubtitle =
+    mediaType === 'video'
+      ? language === 'mr'
+        ? 'सर्व अविस्मरणीय व्हिडिओ एका वेगळ्या विभागात — क्लिक करून पूर्ण स्क्रीनवर पहा.'
+        : language === 'hi'
+          ? 'सभी यादगार वीडियो अलग विभाग में — क्लिक करके पूर्ण स्क्रीन पर देखें।'
+          : 'All cherished videos in a dedicated section — tap to watch full screen.'
+      : language === 'mr'
+        ? 'कोणत्याही फोटोवर क्लिक करून पूर्ण स्क्रीनवर पहा व त्याच प्रमाणात पुढचे फोटो सरकवून (slide) पहा.'
+        : language === 'hi'
+          ? 'किसी भी फोटो पर क्लिक करके पूर्ण स्क्रीन पर देखें और उसी अनुपात में आगे के फोटो स्लाइड करें।'
+          : 'Tap any photo to open full screen and swipe smoothly to browse next photos in the same ratio.';
 
   return (
-    <section id="gallery" className="mx-auto max-w-6xl px-5 py-20 md:px-8">
-      <div className="mb-10 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+    <section id="gallery" className="mx-auto max-w-6xl px-5 py-16 md:px-8 md:py-20">
+      <div className="mb-6 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
         <div>
           <h2 className="font-display text-3xl font-semibold tracking-tight text-[#FAF5E9] md:text-4xl">
-            {t.galleryTitle}
+            {sectionTitle}
           </h2>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#C7BBD6] md:text-base">
-            {t.gallerySubtitle}
+            {sectionSubtitle}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start rounded-lg bg-[#1A0F30] p-1 md:self-auto">
-          <button
-            type="button"
-            onClick={() => setViewMode('grid')}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              viewMode === 'grid'
-                ? 'bg-[#E5B84B] text-[#140924]'
-                : 'text-[#C7BBD6] hover:text-[#FAF5E9]'
-            }`}
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            {t.viewGrid}
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('timeline')}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              viewMode === 'timeline'
-                ? 'bg-[#E5B84B] text-[#140924]'
-                : 'text-[#C7BBD6] hover:text-[#FAF5E9]'
-            }`}
-          >
-            <List className="h-3.5 w-3.5" />
-            {t.viewTimeline}
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
+          {mediaType === 'image' && photoCount > 0 && onStartPhotoSlideshow && (
+            <button
+              type="button"
+              onClick={onStartPhotoSlideshow}
+              className="gold-button flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              {language === 'mr' ? 'पूर्ण स्क्रीन स्लाईडशो' : language === 'hi' ? 'फुल स्क्रीन स्लाइडशो' : 'Fullscreen Slideshow'}
+            </button>
+          )}
+          <div className="flex items-center gap-2 rounded-lg bg-[#1A0F30] p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                viewMode === 'grid'
+                  ? 'bg-[#E5B84B] text-[#140924]'
+                  : 'text-[#C7BBD6] hover:text-[#FAF5E9]'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              {t.viewGrid}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('timeline')}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                viewMode === 'timeline'
+                  ? 'bg-[#E5B84B] text-[#140924]'
+                  : 'text-[#C7BBD6] hover:text-[#FAF5E9]'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              {t.viewTimeline}
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Prominent Separate Photos / Videos Switcher */}
+      {!hideMediaTabs && (
+        <div className="mb-6 grid grid-cols-2 gap-3 sm:max-w-md">
+          <button
+            type="button"
+            onClick={() => setMediaType('image')}
+            className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition-all cursor-pointer ${
+              mediaType === 'image'
+                ? 'border-[#E5B84B] bg-[#E5B84B] text-[#140924] shadow-lg shadow-[#E5B84B]/15'
+                : 'border-[#E5B84B]/25 bg-[#1A0F30] text-[#FAF5E9] hover:border-[#E5B84B]/55 hover:bg-[#241345]'
+            }`}
+          >
+            <Images className="h-4 w-4" />
+            <span>{t.mediaPhotos}</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${
+                mediaType === 'image' ? 'bg-[#140924]/15 text-[#140924]' : 'bg-[#2B1A4D] text-[#F2CF73]'
+              }`}
+            >
+              {photoCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMediaType('video')}
+            className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition-all cursor-pointer ${
+              mediaType === 'video'
+                ? 'border-[#E5B84B] bg-[#E5B84B] text-[#140924] shadow-lg shadow-[#E5B84B]/15'
+                : 'border-[#E5B84B]/25 bg-[#1A0F30] text-[#FAF5E9] hover:border-[#E5B84B]/55 hover:bg-[#241345]'
+            }`}
+          >
+            <Video className="h-4 w-4" />
+            <span>{t.mediaVideos}</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${
+                mediaType === 'video' ? 'bg-[#140924]/15 text-[#140924]' : 'bg-[#2B1A4D] text-[#F2CF73]'
+              }`}
+            >
+              {videoCount}
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* Interactive Filter Toolbar */}
       <div className="mb-10 flex flex-col gap-4 border-y border-[#E5B84B]/20 py-4 lg:flex-row lg:items-center lg:justify-between">
@@ -187,26 +308,74 @@ export function MemoryGallery({
             {t.favoritesOnly}
           </button>
 
-          <div className="flex items-center gap-1 rounded-lg bg-[#1A0F30] p-1 border border-[#E5B84B]/15">
-            {([
-              { id: 'all', label: t.mediaAll },
-              { id: 'image', label: t.mediaPhotos },
-              { id: 'video', label: t.mediaVideos },
-            ] as const).map((mf) => (
+          {mediaType === 'image' && isAdmin && onToggleAutoStraighten && onRunAutoStraighten && (
+            <div className="flex items-center gap-1.5">
               <button
-                key={mf.id}
                 type="button"
-                onClick={() => setMediaFilter(mf.id)}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  mediaFilter === mf.id
-                    ? 'bg-[#E5B84B] text-[#140924]'
-                    : 'text-[#C7BBD6] hover:text-[#FAF5E9]'
+                onClick={onToggleAutoStraighten}
+                title={
+                  language === 'mr'
+                    ? 'आडवे फोटो आपोआप सरळ दिसण्याचे सेटिंग'
+                    : language === 'hi'
+                      ? 'टेढ़े फोटो अपने आप सीधे करने की सेटिंग'
+                      : 'Automatically straighten sideways photos'
+                }
+                className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  autoStraighten
+                    ? 'border-[#E5B84B] bg-[#E5B84B]/15 text-[#F2CF73]'
+                    : 'border-[#E5B84B]/20 bg-[#1A0F30] text-[#C7BBD6] hover:border-[#E5B84B]/45 hover:text-[#FAF5E9]'
                 }`}
               >
-                {mf.label}
+                <RotateCw className="h-3.5 w-3.5" />
+                <span>
+                  {language === 'mr'
+                    ? autoStraighten
+                      ? 'आपोआप सरळ: चालू'
+                      : 'आपोआप सरळ: बंद'
+                    : language === 'hi'
+                      ? autoStraighten
+                        ? 'ऑटो सीधा: चालू'
+                        : 'ऑटो सीधा: बंद'
+                      : autoStraighten
+                        ? 'Auto-straighten: ON'
+                        : 'Auto-straighten: OFF'}
+                </span>
               </button>
-            ))}
-          </div>
+
+              {memories.some((m) => m.mediaType !== 'video') && (
+                <button
+                  type="button"
+                  disabled={Boolean(autoOrientProgress)}
+                  onClick={onRunAutoStraighten}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/30 bg-[#1A0F30] px-3 py-2 text-xs font-medium text-[#F7E19C] transition-colors hover:bg-[#281847] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {autoOrientProgress ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>
+                        {language === 'mr'
+                          ? `सरळ करत आहे ${autoOrientProgress.done}/${autoOrientProgress.total}`
+                          : language === 'hi'
+                            ? `सीधा कर रहे हैं ${autoOrientProgress.done}/${autoOrientProgress.total}`
+                            : `Checking ${autoOrientProgress.done}/${autoOrientProgress.total}`}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <RotateCw className="h-3.5 w-3.5" />
+                      <span>
+                        {language === 'mr'
+                          ? 'आडवे फोटो सरळ करा'
+                          : language === 'hi'
+                            ? 'टेढ़े फोटो सीधे करें'
+                            : 'Fix sideways photos'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -236,7 +405,19 @@ export function MemoryGallery({
                 : language === 'hi'
                   ? 'आपके Google Drive के Magic Moment फ़ोल्डर में अभी कोई फोटो या वीडियो नहीं है।'
                   : 'Your Magic Moment Google Drive folder is empty.'
-              : t.allMemoriesEmpty}
+              : mediaType === 'video' && videoCount === 0
+                ? language === 'mr'
+                  ? 'अजून कोणताही व्हिडिओ अपलोड केलेला नाही.'
+                  : language === 'hi'
+                    ? 'अभी कोई वीडियो अपलोड नहीं किया गया है।'
+                    : 'No videos uploaded yet.'
+                : mediaType === 'image' && photoCount === 0
+                  ? language === 'mr'
+                    ? 'अजून कोणताही फोटो अपलोड केलेला नाही.'
+                    : language === 'hi'
+                      ? 'अभी कोई फोटो अपलोड नहीं किया गया है।'
+                      : 'No photos uploaded yet.'
+                  : t.allMemoriesEmpty}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             {hasActiveFilters && (
@@ -244,7 +425,6 @@ export function MemoryGallery({
                 type="button"
                 onClick={() => {
                   setActiveCategory('all');
-                  setMediaFilter('all');
                   setFavoritesOnly(false);
                   setSearchQuery('');
                 }}

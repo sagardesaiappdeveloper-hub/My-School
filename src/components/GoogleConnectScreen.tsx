@@ -1,6 +1,7 @@
 import { ShieldCheck, Users } from 'lucide-react';
 import type { Language } from '../types';
 import { BrandLogo } from './BrandLogo';
+import { CreatorBadge } from './CreatorBadge';
 
 export type LoginIntent = 'member' | 'admin';
 
@@ -134,10 +135,13 @@ export function GoogleConnectScreen({
         <div className="flex items-center gap-2.5">
           <BrandLogo size={36} />
           <div>
-            <p className="font-display text-xl font-semibold gold-text-gradient leading-tight">
-              Magic Moment
-            </p>
-            <p className="text-[11px] text-[#F2CF73]">{c.tagline}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-display text-xl font-semibold gold-text-gradient leading-tight">
+                Magic Moment
+              </p>
+              <CreatorBadge size="sm" />
+            </div>
+            <p className="mt-0.5 text-[11px] text-[#F2CF73]">{c.tagline}</p>
           </div>
         </div>
 

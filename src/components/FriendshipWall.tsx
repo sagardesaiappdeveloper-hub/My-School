@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Check, Send, Trash2, X } from 'lucide-react';
 import type { Translations } from '../i18n';
 import type { FriendshipNote, Language } from '../types';
-import { VoiceInputButton } from './VoiceInputButton';
+import { MarathiInput, MarathiTextarea } from './MarathiInput';
 
 interface FriendshipWallProps {
   notes: FriendshipNote[];
@@ -67,62 +67,43 @@ export function FriendshipWall({
               <label htmlFor="note-author" className="mb-1.5 block text-xs font-medium text-[#C7BBD6]">
                 {t.notes.authorLabel}
               </label>
-              <div className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/25 bg-[#140924] pr-1.5 focus-within:border-[#E5B84B]">
-                <input
-                  id="note-author"
-                  type="text"
-                  value={author}
-                  onChange={(e) => setAuthor(e.target.value)}
-                  placeholder={t.notes.authorPlaceholder}
-                  className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm text-[#FAF5E9] placeholder-[#9B8CB3] outline-none"
-                />
-                <VoiceInputButton
-                  language={language}
-                  onResult={(text) => setAuthor((prev) => (prev ? `${prev} ${text}` : text))}
-                  onUnsupported={onNotify}
-                />
-              </div>
+              <MarathiInput
+                id="note-author"
+                language={language}
+                value={author}
+                onChange={setAuthor}
+                placeholder={t.notes.authorPlaceholder}
+                allowAiPolish
+                onNotify={onNotify}
+              />
             </div>
 
             <div>
               <label htmlFor="note-batch" className="mb-1.5 block text-xs font-medium text-[#C7BBD6]">
                 {t.notes.batchLabel}
               </label>
-              <div className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/25 bg-[#140924] pr-1.5 focus-within:border-[#E5B84B]">
-                <input
-                  id="note-batch"
-                  type="text"
-                  value={batch}
-                  onChange={(e) => setBatch(e.target.value)}
-                  placeholder={t.notes.batchPlaceholder}
-                  className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm text-[#FAF5E9] placeholder-[#9B8CB3] outline-none"
-                />
-                <VoiceInputButton
-                  language={language}
-                  onResult={(text) => setBatch((prev) => (prev ? `${prev} ${text}` : text))}
-                  onUnsupported={onNotify}
-                />
-              </div>
+              <MarathiInput
+                id="note-batch"
+                language={language}
+                value={batch}
+                onChange={setBatch}
+                placeholder={t.notes.batchPlaceholder}
+                onNotify={onNotify}
+              />
             </div>
 
             <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label htmlFor="note-message" className="block text-xs font-medium text-[#C7BBD6]">
-                  {t.notes.messageLabel}
-                </label>
-                <VoiceInputButton
-                  language={language}
-                  onResult={(text) => setMessage((prev) => (prev ? `${prev} ${text}` : text))}
-                  onUnsupported={onNotify}
-                />
-              </div>
-              <textarea
+              <label htmlFor="note-message" className="mb-1.5 block text-xs font-medium text-[#C7BBD6]">
+                {t.notes.messageLabel}
+              </label>
+              <MarathiTextarea
                 id="note-message"
+                language={language}
                 rows={4}
                 value={message}
-                onChange={(e) => setMessage(e.target.value)}
+                onChange={setMessage}
                 placeholder={t.notes.messagePlaceholder}
-                className="w-full resize-none rounded-lg border border-[#E5B84B]/25 bg-[#140924] px-3.5 py-2.5 text-sm text-[#FAF5E9] placeholder-[#9B8CB3] outline-none focus:border-[#E5B84B]"
+                onNotify={onNotify}
               />
             </div>
 

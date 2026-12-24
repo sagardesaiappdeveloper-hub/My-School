@@ -247,6 +247,45 @@ export function formatPhoneDisplay(phone: string): string {
   return digits;
 }
 
+export function sanitizeBirthDate(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 1000 && raw < 100000) {
+    // Excel serial date (epoch 1899-12-30)
+    const ms = Math.round((raw - 25569) * 86400 * 1000);
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) {
+      const yyyy = d.getUTCFullYear();
+      const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const dd = String(d.getUTCDate()).padStart(2, '0');
+      if (yyyy >= 1900 && yyyy <= 2100) return `${yyyy}-${mm}-${dd}`;
+    }
+    return '';
+  }
+  const s = String(raw).trim();
+  if (!s) return '';
+  // YYYY-MM-DD or YYYY/MM/DD
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (iso) {
+    const yyyy = Number(iso[1]);
+    const mm = Number(iso[2]);
+    const dd = Number(iso[3]);
+    if (yyyy >= 1900 && yyyy <= 2100 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${String(yyyy)}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    }
+  }
+  // DD-MM-YYYY or DD/MM/YYYY
+  const dmy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (dmy) {
+    const dd = Number(dmy[1]);
+    const mm = Number(dmy[2]);
+    const yyyy = Number(dmy[3]);
+    if (yyyy >= 1900 && yyyy <= 2100 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${String(yyyy)}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    }
+  }
+  return '';
+}
+
 export function sanitizeImportedFriends(raw: unknown): FriendContact[] {
   if (!Array.isArray(raw)) return [];
   const out: FriendContact[] = [];
@@ -264,6 +303,7 @@ export function sanitizeImportedFriends(raw: unknown): FriendContact[] {
     const currentLocation = sanitizePlainText(obj.currentLocation, 100);
     const school = sanitizePlainText(obj.school, 100);
     const addedBy = sanitizePlainText(obj.addedBy, 100) || undefined;
+    const birthDate = sanitizeBirthDate(obj.birthDate);
 
     const rawId = sanitizePlainText(obj.id, 64);
     const id = rawId && !seenIds.has(rawId) ? rawId : `friend-${Date.now()}-${i}`;
@@ -282,6 +322,7 @@ export function sanitizeImportedFriends(raw: unknown): FriendContact[] {
       currentLocation,
       school,
       addedBy,
+      birthDate,
       isBlocked: Boolean(obj.isBlocked),
       canViewOthersPhones: obj.canViewOthersPhones === undefined ? true : Boolean(obj.canViewOthersPhones),
       hideMyPhone: Boolean(obj.hideMyPhone),

@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
   Ban,
+  Cake,
   Check,
   Download,
   Eye,
@@ -18,21 +19,31 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import type { Translations } from '../i18n';
-import type { FriendContact, Language } from '../types';
+import type { FriendContact, Language, MemberProfile, PhoneVisibility } from '../types';
+import { PHONE_VISIBILITY_OPTIONS } from '../utils/eventMeta';
+import {
+  buildBirthdayWhatsAppUrl,
+  formatBirthdayMarathi,
+  getDaysUntilBirthday,
+} from '../utils/pushNotifications';
 import {
   buildTelUrl,
   buildWhatsAppUrl,
   formatPhoneDisplay,
+  sanitizeBirthDate,
   sanitizePhoneDigits,
   sanitizePlainText,
 } from '../utils/security';
 import { FriendImportModal } from './FriendImportModal';
+import { MarathiInput } from './MarathiInput';
 import { VoiceInputButton } from './VoiceInputButton';
 
 type PreviewRole = 'admin' | 'member' | 'blocked';
 
 interface FriendsDirectoryProps {
   friends: FriendContact[];
+  members?: MemberProfile[];
+  currentUid?: string;
   language: Language;
   t: Translations;
   previewRole: PreviewRole;
@@ -41,6 +52,7 @@ interface FriendsDirectoryProps {
   requireApproval: boolean;
   onAddFriendsBatch: (contacts: FriendContact[]) => void;
   onUpdateFriend: (contact: FriendContact) => void;
+  onUpdateMyPhonePrivacy?: (friendId: string, visibility: PhoneVisibility) => void;
   onDeleteRequest: (contact: FriendContact) => void;
   onNotify?: (msg: string) => void;
 }
@@ -52,6 +64,8 @@ function safeExcelCell(val: string): string {
 
 export function FriendsDirectory({
   friends,
+  members = [],
+  currentUid = '',
   language,
   t,
   previewRole,
@@ -60,6 +74,7 @@ export function FriendsDirectory({
   requireApproval,
   onAddFriendsBatch,
   onUpdateFriend,
+  onUpdateMyPhonePrivacy,
   onDeleteRequest,
   onNotify,
 }: FriendsDirectoryProps) {
@@ -69,7 +84,9 @@ export function FriendsDirectory({
   const [village, setVillage] = useState('');
   const [currentLocation, setCurrentLocation] = useState('');
   const [school, setSchool] = useState('');
-  const [hideMyPhone, setHideMyPhone] = useState(false);
+  const [birthDate, setBirthDate] = useState('');
+  const [phoneVisibility, setPhoneVisibility] = useState<PhoneVisibility>('all');
+  const [visibilityEditorId, setVisibilityEditorId] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -83,7 +100,8 @@ export function FriendsDirectory({
     setVillage('');
     setCurrentLocation('');
     setSchool('');
-    setHideMyPhone(false);
+    setBirthDate('');
+    setPhoneVisibility('all');
     setError('');
   };
 
@@ -94,7 +112,8 @@ export function FriendsDirectory({
     setVillage(contact.village);
     setCurrentLocation(contact.currentLocation);
     setSchool(contact.school);
-    setHideMyPhone(contact.hideMyPhone);
+    setBirthDate(sanitizeBirthDate(contact.birthDate));
+    setPhoneVisibility(contact.phoneVisibility || (contact.hideMyPhone ? 'admin_only' : 'all'));
     setError('');
     document.getElementById('friend-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
@@ -110,6 +129,7 @@ export function FriendsDirectory({
     const cleanVillage = sanitizePlainText(village, 80);
     const cleanLoc = sanitizePlainText(currentLocation, 100);
     const cleanSchool = sanitizePlainText(school, 100);
+    const cleanBirthDate = sanitizeBirthDate(birthDate);
 
     if (editingId) {
       const existing = friends.find((f) => f.id === editingId);
@@ -121,7 +141,9 @@ export function FriendsDirectory({
           village: cleanVillage,
           currentLocation: cleanLoc,
           school: cleanSchool,
-          hideMyPhone,
+          birthDate: cleanBirthDate,
+          hideMyPhone: phoneVisibility !== 'all',
+          phoneVisibility,
         });
       }
       resetForm();
@@ -135,9 +157,12 @@ export function FriendsDirectory({
       village: cleanVillage,
       currentLocation: cleanLoc,
       school: cleanSchool,
+      birthDate: cleanBirthDate,
       isBlocked: false,
       canViewOthersPhones: true,
-      hideMyPhone,
+      hideMyPhone: phoneVisibility !== 'all',
+      phoneVisibility,
+      allowedViewerUids: [],
       approvalStatus: requireApproval ? 'pending' : 'approved',
       createdAt: Date.now(),
     };
@@ -159,7 +184,14 @@ export function FriendsDirectory({
         return false;
       }
       if (!q) return true;
-      const textMatch = [f.name, f.village, f.currentLocation, f.school]
+      const textMatch = [
+        f.name,
+        f.village,
+        f.currentLocation,
+        f.school,
+        f.birthDate || '',
+        formatBirthdayMarathi(f.birthDate),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(q);
@@ -180,6 +212,7 @@ export function FriendsDirectory({
     const rows = friends.map((f) => ({
       Name: safeExcelCell(f.name),
       Phone: safeExcelCell(f.phone),
+      BirthDate: safeExcelCell(f.birthDate || ''),
       Village: safeExcelCell(f.village),
       CurrentLocation: safeExcelCell(f.currentLocation),
       School: safeExcelCell(f.school),
@@ -274,21 +307,15 @@ export function FriendsDirectory({
               <label htmlFor="fr-name" className="mb-1 block text-xs font-medium text-[#C7BBD6]">
                 {t.friends.nameLabel}
               </label>
-              <div className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/25 bg-[#140924] pr-1.5 focus-within:border-[#E5B84B]">
-                <input
-                  id="fr-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={t.friends.namePlaceholder}
-                  className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm text-[#FAF5E9] placeholder-[#9B8CB3] outline-none"
-                />
-                <VoiceInputButton
-                  language={language}
-                  onResult={(text) => setName((prev) => (prev ? `${prev} ${text}` : text))}
-                  onUnsupported={onNotify}
-                />
-              </div>
+              <MarathiInput
+                id="fr-name"
+                language={language}
+                value={name}
+                onChange={setName}
+                placeholder={t.friends.namePlaceholder}
+                allowAiPolish
+                onNotify={onNotify}
+              />
             </div>
 
             <div>
@@ -318,74 +345,79 @@ export function FriendsDirectory({
               <label htmlFor="fr-village" className="mb-1 block text-xs font-medium text-[#C7BBD6]">
                 {t.friends.villageLabel}
               </label>
-              <div className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/25 bg-[#140924] pr-1.5 focus-within:border-[#E5B84B]">
-                <input
-                  id="fr-village"
-                  type="text"
-                  value={village}
-                  onChange={(e) => setVillage(e.target.value)}
-                  placeholder={t.friends.villagePlaceholder}
-                  className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm text-[#FAF5E9] placeholder-[#9B8CB3] outline-none"
-                />
-                <VoiceInputButton
-                  language={language}
-                  onResult={(text) => setVillage((prev) => (prev ? `${prev} ${text}` : text))}
-                  onUnsupported={onNotify}
-                />
-              </div>
+              <MarathiInput
+                id="fr-village"
+                language={language}
+                value={village}
+                onChange={setVillage}
+                placeholder={t.friends.villagePlaceholder}
+                onNotify={onNotify}
+              />
             </div>
 
             <div>
               <label htmlFor="fr-location" className="mb-1 block text-xs font-medium text-[#C7BBD6]">
                 {t.friends.locationLabel}
               </label>
-              <div className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/25 bg-[#140924] pr-1.5 focus-within:border-[#E5B84B]">
-                <input
-                  id="fr-location"
-                  type="text"
-                  value={currentLocation}
-                  onChange={(e) => setCurrentLocation(e.target.value)}
-                  placeholder={t.friends.locationPlaceholder}
-                  className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm text-[#FAF5E9] placeholder-[#9B8CB3] outline-none"
-                />
-                <VoiceInputButton
-                  language={language}
-                  onResult={(text) => setCurrentLocation((prev) => (prev ? `${prev} ${text}` : text))}
-                  onUnsupported={onNotify}
-                />
-              </div>
+              <MarathiInput
+                id="fr-location"
+                language={language}
+                value={currentLocation}
+                onChange={setCurrentLocation}
+                placeholder={t.friends.locationPlaceholder}
+                onNotify={onNotify}
+              />
             </div>
 
             <div>
               <label htmlFor="fr-school" className="mb-1 block text-xs font-medium text-[#C7BBD6]">
                 {t.friends.schoolLabel}
               </label>
-              <div className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/25 bg-[#140924] pr-1.5 focus-within:border-[#E5B84B]">
-                <input
-                  id="fr-school"
-                  type="text"
-                  value={school}
-                  onChange={(e) => setSchool(e.target.value)}
-                  placeholder={t.friends.schoolPlaceholder}
-                  className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm text-[#FAF5E9] placeholder-[#9B8CB3] outline-none"
-                />
-                <VoiceInputButton
-                  language={language}
-                  onResult={(text) => setSchool((prev) => (prev ? `${prev} ${text}` : text))}
-                  onUnsupported={onNotify}
-                />
-              </div>
+              <MarathiInput
+                id="fr-school"
+                language={language}
+                value={school}
+                onChange={setSchool}
+                placeholder={t.friends.schoolPlaceholder}
+                onNotify={onNotify}
+              />
             </div>
 
-            <label className="flex items-center gap-2.5 pt-1 text-xs text-[#C7BBD6] cursor-pointer">
+            <div>
+              <label htmlFor="fr-birthdate" className="mb-1 flex items-center gap-1.5 text-xs font-medium text-[#F2CF73]">
+                <Cake className="h-3.5 w-3.5" />
+                वाढदिवस (Birth Date) — ऐच्छिक
+              </label>
               <input
-                type="checkbox"
-                checked={hideMyPhone}
-                onChange={(e) => setHideMyPhone(e.target.checked)}
-                className="h-4 w-4 rounded accent-[#E5B84B]"
+                id="fr-birthdate"
+                type="date"
+                value={birthDate}
+                onChange={(e) => setBirthDate(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-[#E5B84B]/25 bg-[#140924] px-3 py-2 text-sm text-[#FAF5E9] outline-none focus:border-[#E5B84B] [color-scheme:dark]"
               />
-              <span>{t.friends.hideMyPhoneLabel}</span>
-            </label>
+              <p className="mt-1 text-[10px] text-[#9B8CB3]">
+                वाढदिवस टाकल्यावर अ‍ॅप बंद असतानाही सर्व सदस्यांना नोटिफिकेशन जाईल.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="fr-visibility" className="mb-1 block text-xs font-medium text-[#F2CF73]">
+                मोबाईल नंबर गोपनीयता (कोणाला दिसावा?)
+              </label>
+              <select
+                id="fr-visibility"
+                value={phoneVisibility}
+                onChange={(e) => {
+                  const next = e.target.value as PhoneVisibility;
+                  setPhoneVisibility(next);
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-[#E5B84B]/25 bg-[#140924] px-3 py-2 text-sm text-[#FAF5E9] outline-none"
+              >
+                <option value="all" className="bg-[#140924]">सर्व सदस्यांना दिसेल (सार्वजनिक)</option>
+                <option value="admin_only" className="bg-[#140924]">फक्त अ‍ॅडमिनला दिसेल (खाजगी)</option>
+                <option value="none" className="bg-[#140924]">कोणालाही दिसणार नाही (संपूर्ण गोपनीय)</option>
+              </select>
+            </div>
 
             {error && <p className="text-xs text-rose-300">{error}</p>}
 
@@ -515,11 +547,16 @@ export function FriendsDirectory({
                     (previewRole === 'member' && contact.hideMyPhone);
                   const telUrl = !isPhoneMasked ? buildTelUrl(contact.phone) : null;
                   const waUrl = !isPhoneMasked ? buildWhatsAppUrl(contact.phone) : null;
+                  const bdayLabel = formatBirthdayMarathi(contact.birthDate);
+                  const bdayDays = bdayLabel ? getDaysUntilBirthday(contact.birthDate) : null;
+                  const bdayWishUrl = bdayLabel
+                    ? buildBirthdayWhatsAppUrl(contact, !isPhoneMasked)
+                    : null;
 
                   return (
                     <article
                       key={contact.id}
-                      className={`p-5 transition-colors ${contact.isBlocked ? 'bg-rose-950/15' : ''}`}
+                      className={`p-5 transition-colors ${contact.isBlocked ? 'bg-rose-950/15' : bdayDays === 0 ? 'bg-pink-950/15' : ''}`}
                     >
                       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 space-y-1.5">
@@ -527,6 +564,16 @@ export function FriendsDirectory({
                             <h4 className="font-display text-lg font-semibold text-[#FAF5E9]">
                               {contact.name}
                             </h4>
+                            {bdayDays === 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-pink-400/50 bg-pink-950/60 px-2 py-0.5 text-[10px] font-semibold text-pink-200">
+                                <Cake className="h-3 w-3" /> आज वाढदिवस!
+                              </span>
+                            )}
+                            {bdayDays === 1 && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-950/50 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                                <Cake className="h-3 w-3" /> उद्या वाढदिवस
+                              </span>
+                            )}
                             {contact.approvalStatus === 'pending' && (
                               <span className="text-[11px] font-medium text-amber-300">
                                 · {t.approval.pendingLabel}
@@ -569,6 +616,20 @@ export function FriendsDirectory({
                               <span aria-hidden="true">·</span>
                             )}
                             {contact.school && <span className="text-[#9B8CB3]">{contact.school}</span>}
+                            {bdayLabel && (
+                              <>
+                                {(contact.village || contact.currentLocation || contact.school) && (
+                                  <span aria-hidden="true">·</span>
+                                )}
+                                <span className="inline-flex items-center gap-1 text-pink-200">
+                                  <Cake className="h-3.5 w-3.5 text-pink-300" />
+                                  {bdayLabel}
+                                  {bdayDays !== null && bdayDays > 1 && bdayDays <= 30 && (
+                                    <span className="text-[10px] text-[#C7BBD6]">({bdayDays} दि.)</span>
+                                  )}
+                                </span>
+                              </>
+                            )}
                           </div>
 
                           {contact.phone && (
@@ -578,7 +639,7 @@ export function FriendsDirectory({
                           )}
                         </div>
 
-                        {/* One-tap Call & WhatsApp */}
+                        {/* One-tap Call, WhatsApp & Birthday Wish */}
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           {telUrl && (
                             <a
@@ -600,95 +661,202 @@ export function FriendsDirectory({
                               {t.friends.whatsappBtn}
                             </a>
                           )}
+                          {bdayWishUrl && bdayDays !== null && bdayDays <= 7 && (
+                            <a
+                              href={bdayWishUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-pink-400/45 bg-pink-950/40 px-3 py-1.5 text-xs font-medium text-pink-200 hover:bg-pink-900/50 whitespace-nowrap"
+                            >
+                              <Cake className="h-3.5 w-3.5" />
+                              शुभेच्छा
+                            </a>
+                          )}
                         </div>
                       </div>
 
+                      {/* Member Own Phone Privacy Control */}
+                      {previewRole !== 'admin' && currentUid && contact.ownerUid === currentUid && onUpdateMyPhonePrivacy && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#E5B84B]/10 pt-3 text-xs">
+                          <span className="text-[#9B8CB3]">माझा नंबर कोणास दिसावा:</span>
+                          <select
+                            value={contact.phoneVisibility || (contact.hideMyPhone ? 'admin_only' : 'all')}
+                            onChange={(e) =>
+                              onUpdateMyPhonePrivacy(contact.id, e.target.value as PhoneVisibility)
+                            }
+                            className="rounded-lg border border-[#E5B84B]/25 bg-[#140924] px-2.5 py-1 text-xs text-[#F2CF73] outline-none"
+                          >
+                            <option value="all" className="bg-[#140924]">सार्वजनिक (सर्व सदस्य)</option>
+                            <option value="admin_only" className="bg-[#140924]">खाजगी (फक्त अ‍ॅडमिन)</option>
+                            <option value="none" className="bg-[#140924]">कोणालाही नाही</option>
+                          </select>
+                        </div>
+                      )}
+
                       {/* Admin Controls */}
                       {previewRole === 'admin' && (
-                        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#E5B84B]/10 pt-3">
-                          <div className="flex flex-wrap items-center gap-2">
-                            {contact.approvalStatus !== 'approved' && (
+                        <div className="mt-4 space-y-3 border-t border-[#E5B84B]/10 pt-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {contact.approvalStatus !== 'approved' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateFriend({ ...contact, approvalStatus: 'approved' })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/45 bg-emerald-950/45 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-900/50 cursor-pointer"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                  {t.approval.approveBtn}
+                                </button>
+                              )}
+                              {contact.approvalStatus === 'pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateFriend({ ...contact, approvalStatus: 'rejected' })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-950/40 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-900/50 cursor-pointer"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                  {t.approval.rejectBtn}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
-                                  onUpdateFriend({ ...contact, approvalStatus: 'approved' })
+                                  onUpdateFriend({ ...contact, isBlocked: !contact.isBlocked })
                                 }
-                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/45 bg-emerald-950/45 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-900/50 cursor-pointer"
+                                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                                  contact.isBlocked
+                                    ? 'bg-emerald-950/45 text-emerald-300 hover:bg-emerald-900/50'
+                                    : 'bg-rose-950/40 text-rose-300 hover:bg-rose-900/50'
+                                }`}
                               >
-                                <Check className="h-3.5 w-3.5" />
-                                {t.approval.approveBtn}
+                                {contact.isBlocked ? (
+                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Ban className="h-3.5 w-3.5" />
+                                )}
+                                {contact.isBlocked ? t.friends.unblockBtn : t.friends.blockBtn}
                               </button>
-                            )}
-                            {contact.approvalStatus === 'pending' && (
+
                               <button
                                 type="button"
                                 onClick={() =>
-                                  onUpdateFriend({ ...contact, approvalStatus: 'rejected' })
+                                  setVisibilityEditorId(visibilityEditorId === contact.id ? null : contact.id)
                                 }
-                                className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-950/40 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-900/50 cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#E5B84B]/30 bg-[#140924] px-2.5 py-1 text-[11px] font-medium text-[#F2CF73] hover:bg-[#2B1A4D] cursor-pointer"
                               >
-                                <X className="h-3.5 w-3.5" />
-                                {t.approval.rejectBtn}
+                                {(contact.phoneVisibility || (contact.hideMyPhone ? 'admin_only' : 'all')) === 'all' ? (
+                                  <Eye className="h-3.5 w-3.5" />
+                                ) : (
+                                  <EyeOff className="h-3.5 w-3.5 text-amber-300" />
+                                )}
+                                {PHONE_VISIBILITY_OPTIONS.find(
+                                  (o) => o.id === (contact.phoneVisibility || (contact.hideMyPhone ? 'admin_only' : 'all'))
+                                )?.labelMr || 'नंबर नियंत्रण'}
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdateFriend({ ...contact, isBlocked: !contact.isBlocked })
-                              }
-                              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                                contact.isBlocked
-                                  ? 'bg-emerald-950/45 text-emerald-300 hover:bg-emerald-900/50'
-                                  : 'bg-rose-950/40 text-rose-300 hover:bg-rose-900/50'
-                              }`}
-                            >
-                              {contact.isBlocked ? (
-                                <ShieldCheck className="h-3.5 w-3.5" />
-                              ) : (
-                                <Ban className="h-3.5 w-3.5" />
-                              )}
-                              {contact.isBlocked ? t.friends.unblockBtn : t.friends.blockBtn}
-                            </button>
+                            </div>
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdateFriend({
-                                  ...contact,
-                                  canViewOthersPhones: !contact.canViewOthersPhones,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded-md border border-[#E5B84B]/20 bg-[#140924] px-2.5 py-1 text-[11px] text-[#C7BBD6] hover:text-[#F2CF73] cursor-pointer"
-                            >
-                              {contact.canViewOthersPhones ? (
-                                <Eye className="h-3.5 w-3.5 text-[#E5B84B]" />
-                              ) : (
-                                <EyeOff className="h-3.5 w-3.5 text-amber-300" />
-                              )}
-                              {contact.canViewOthersPhones
-                                ? t.friends.canViewPhones
-                                : t.friends.phonesHiddenForMember}
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEdit(contact)}
+                                aria-label={t.cardActions.edit}
+                                className="rounded-md p-1.5 text-[#C7BBD6] hover:bg-[#2B1A4D] hover:text-[#FAF5E9] cursor-pointer"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteRequest(contact)}
+                                aria-label={t.cardActions.delete}
+                                className="rounded-md p-1.5 text-[#C7BBD6] hover:bg-rose-950/60 hover:text-rose-300 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleStartEdit(contact)}
-                              aria-label={t.cardActions.edit}
-                              className="rounded-md p-1.5 text-[#C7BBD6] hover:bg-[#2B1A4D] hover:text-[#FAF5E9] cursor-pointer"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteRequest(contact)}
-                              aria-label={t.cardActions.delete}
-                              className="rounded-md p-1.5 text-[#C7BBD6] hover:bg-rose-950/60 hover:text-rose-300 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          {/* 4-Mode Admin Visibility Panel (enforced in Firestore Rules) */}
+                          {visibilityEditorId === contact.id && (
+                            <div className="space-y-3 rounded-xl border border-[#E5B84B]/25 bg-[#140924] p-3.5">
+                              <p className="text-xs font-semibold text-[#F2CF73]">
+                                नंबर Visibility निवडा (Database स्तरावर सुरक्षित):
+                              </p>
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                {PHONE_VISIBILITY_OPTIONS.map((opt) => {
+                                  const activeVis =
+                                    contact.phoneVisibility || (contact.hideMyPhone ? 'admin_only' : 'all');
+                                  const isSelected = activeVis === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateFriend({
+                                          ...contact,
+                                          phoneVisibility: opt.id,
+                                          hideMyPhone: opt.id !== 'all',
+                                        })
+                                      }
+                                      className={`rounded-lg border p-2.5 text-left transition-colors cursor-pointer ${
+                                        isSelected
+                                          ? 'border-[#E5B84B] bg-[#2B1A4D] text-[#FAF5E9]'
+                                          : 'border-[#E5B84B]/15 text-[#C7BBD6] hover:border-[#E5B84B]/40'
+                                      }`}
+                                    >
+                                      <p className="text-xs font-semibold">{opt.labelMr}</p>
+                                      <p className="mt-0.5 text-[10px] text-[#9B8CB3]">{opt.descMr}</p>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {(contact.phoneVisibility === 'selected') && (
+                                <div className="border-t border-[#E5B84B]/15 pt-2.5">
+                                  <p className="mb-2 text-[11px] font-medium text-[#F2CF73]">
+                                    नंबर पाहण्याची परवानगी असलेले सदस्य निवडा:
+                                  </p>
+                                  {members.length === 0 ? (
+                                    <p className="text-[11px] text-[#9B8CB3]">नोंदणीकृत सदस्य उपलब्ध नाहीत.</p>
+                                  ) : (
+                                    <div className="grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                                      {members.map((m) => {
+                                        const currentList = contact.allowedViewerUids || [];
+                                        const checked = currentList.includes(m.uid);
+                                        return (
+                                          <label
+                                            key={m.uid}
+                                            className="flex items-center gap-2 rounded-lg bg-[#1A0F30] px-2.5 py-1.5 text-xs text-[#FAF5E9] cursor-pointer"
+                                          >
+                                            <input
+                                              type="checkbox"
+                                              checked={checked}
+                                              onChange={() => {
+                                                const nextList = checked
+                                                  ? currentList.filter((id) => id !== m.uid)
+                                                  : [...currentList, m.uid].slice(0, 50);
+                                                onUpdateFriend({
+                                                  ...contact,
+                                                  phoneVisibility: 'selected',
+                                                  hideMyPhone: true,
+                                                  allowedViewerUids: nextList,
+                                                });
+                                              }}
+                                              className="h-3.5 w-3.5 accent-[#E5B84B]"
+                                            />
+                                            <span className="truncate">{m.displayName}</span>
+                                          </label>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                     </article>

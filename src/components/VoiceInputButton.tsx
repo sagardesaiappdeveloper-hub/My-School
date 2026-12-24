@@ -2,6 +2,48 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, Square } from 'lucide-react';
 import type { Language } from '../types';
 
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
+
 interface VoiceInputButtonProps {
   language: Language;
   onResult: (spokenText: string) => void;
@@ -41,6 +83,12 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+function mapRecognitionLang(lang: Language): string {
+  if (lang === 'mr') return 'mr-IN';
+  if (lang === 'hi') return 'hi-IN';
+  return 'en-IN';
+}
+
 export function VoiceInputButton({
   language,
   onResult,
@@ -51,17 +99,19 @@ export function VoiceInputButton({
 }: VoiceInputButtonProps) {
   const [phase, setPhase] = useState<'idle' | 'recording' | 'transcribing'>('idle');
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const autoStopTimerRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
+  const speechHadFinalRef = useRef(false);
 
   const msg = {
     startTip:
       language === 'mr'
-        ? 'बोलून टाईप करा — क्लिक करून बोला'
+        ? 'मराठी व्हॉइस टायपिंग (mr-IN) — क्लिक करून बोला'
         : language === 'hi'
-          ? 'बोलकर टाइप करें — क्लिक करके बोलें'
+          ? 'बोलकर टाइप करें (hi-IN) — क्लिक करके बोलें'
           : 'Voice typing — tap to speak',
     stopTip:
       language === 'mr'
@@ -71,22 +121,22 @@ export function VoiceInputButton({
           : 'Stop and transcribe',
     listeningToast:
       language === 'mr'
-        ? 'मायक्रोफोन सुरू आहे... बोलून झाल्यावर पुन्हा लाल/पिवळे बटण दाबा.'
+        ? 'मराठी व्हॉइस टायपिंग सुरू आहे (mr-IN)... स्पष्ट बोला.'
         : language === 'hi'
           ? 'माइक चालू है... बोलने के बाद दोबारा बटन दबाएँ।'
           : 'Listening... tap the button again when finished speaking.',
     unsupported:
       language === 'mr'
-        ? 'या ब्राउझरमध्ये मायक्रोफोन रेकॉर्डिंग उपलब्ध नाही. कृपया Google Chrome किंवा नवीन टॅबमध्ये उघडा.'
+        ? 'या ब्राउझरमध्ये मायक्रोफोन उपलब्ध नाही. कृपया Google Chrome किंवा नवीन टॅबमध्ये उघडा.'
         : language === 'hi'
-          ? 'इस ब्राउज़र में माइक रिकॉर्डिंग उपलब्ध नहीं है। कृपया Google Chrome या नए टैब में खोलें।'
-          : 'Microphone recording is unavailable here. Try opening the app in a new tab or Chrome.',
+          ? 'इस ब्राउज़र में माइक उपलब्ध नहीं है। कृपया Google Chrome में खोलें।'
+          : 'Microphone recording is unavailable here. Try opening in Chrome.',
     permDenied:
       language === 'mr'
-        ? 'मायक्रोफोन परवानगी नाकारली आहे. ब्राउझरमध्ये माइक Allow करा किंवा ॲप नवीन टॅबमध्ये उघडा.'
+        ? 'मायक्रोफोन परवानगी नाकारली आहे. ब्राउझरमध्ये माइक Allow करा.'
         : language === 'hi'
-          ? 'माइक की अनुमति नहीं मिली। ब्राउज़र में माइक Allow करें या ऐप नए टैब में खोलें।'
-          : 'Microphone permission denied. Allow microphone access or open the app in a new tab.',
+          ? 'माइक की अनुमति नहीं मिली। ब्राउज़र में माइक Allow करें।'
+          : 'Microphone permission denied. Allow microphone access and retry.',
     noDevice:
       language === 'mr'
         ? 'या डिव्हाइसवर मायक्रोफोन सापडला नाही.'
@@ -98,7 +148,7 @@ export function VoiceInputButton({
         ? 'आवाज स्पष्ट ऐकू आला नाही. कृपया थोडे जवळून पुन्हा बोला.'
         : language === 'hi'
           ? 'आवाज़ साफ़ सुनाई नहीं दी। कृपया थोड़ा पास से दोबारा बोलें।'
-          : 'No clear speech detected. Please speak closer and try again.',
+          : 'No clear speech detected. Please try again.',
     failed:
       language === 'mr'
         ? 'आवाज वाचताना अडचण आली. कृपया पुन्हा प्रयत्न करा.'
@@ -122,11 +172,16 @@ export function VoiceInputButton({
     return () => {
       cancelledRef.current = true;
       try {
+        recognitionRef.current?.abort();
+      } catch {
+        // ignore
+      }
+      try {
         if (recorderRef.current && recorderRef.current.state !== 'inactive') {
           recorderRef.current.stop();
         }
       } catch {
-        // ignore stop errors on unmount
+        // ignore
       }
       cleanupStream();
     };
@@ -152,6 +207,11 @@ export function VoiceInputButton({
           digitsOnly,
         }),
       });
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        onUnsupported?.(msg.failed);
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
       if (!res.ok) {
         onUnsupported?.(data.error || msg.failed);
@@ -172,10 +232,18 @@ export function VoiceInputButton({
     }
   };
 
-  const stopRecording = () => {
+  const stopAll = () => {
     if (autoStopTimerRef.current) {
       window.clearTimeout(autoStopTimerRef.current);
       autoStopTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      return;
     }
     try {
       if (recorderRef.current && recorderRef.current.state !== 'inactive') {
@@ -190,13 +258,7 @@ export function VoiceInputButton({
     }
   };
 
-  const handleToggle = async () => {
-    if (phase === 'transcribing') return;
-    if (phase === 'recording') {
-      stopRecording();
-      return;
-    }
-
+  const startMediaRecorderFallback = async () => {
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices?.getUserMedia ||
@@ -244,9 +306,8 @@ export function VoiceInputButton({
       setPhase('recording');
       onUnsupported?.(msg.listeningToast);
 
-      // Safety cap at 25 seconds so users never leave the mic open indefinitely
       autoStopTimerRef.current = window.setTimeout(() => {
-        stopRecording();
+        stopAll();
       }, 25000);
     } catch (err: unknown) {
       cleanupStream();
@@ -262,6 +323,86 @@ export function VoiceInputButton({
     }
   };
 
+  const handleToggle = async () => {
+    if (phase === 'transcribing') return;
+    if (phase === 'recording') {
+      stopAll();
+      return;
+    }
+
+    // Prefer native Web Speech API (mr-IN / hi-IN / en-IN) for fast, accurate live Marathi dictation
+    const SpeechCtor = getSpeechRecognitionCtor();
+    if (SpeechCtor && !digitsOnly) {
+      cancelledRef.current = false;
+      speechHadFinalRef.current = false;
+      try {
+        const recognition = new SpeechCtor();
+        recognition.lang = mapRecognitionLang(language);
+        recognition.continuous = false;
+        recognition.interimResults = false;
+        recognition.maxAlternatives = 1;
+
+        recognition.onresult = (event: SpeechRecognitionEventLike) => {
+          let finalTranscript = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const res = event.results[i];
+            if (res.isFinal && res[0]?.transcript) {
+              finalTranscript += res[0].transcript;
+            }
+          }
+          const cleaned = finalTranscript.trim();
+          if (cleaned) {
+            speechHadFinalRef.current = true;
+            onResult(cleaned);
+          }
+        };
+
+        let shouldFallback = false;
+        recognition.onerror = (event: { error?: string }) => {
+          const code = event?.error || '';
+          if (code === 'not-allowed' || code === 'service-not-allowed') {
+            recognitionRef.current = null;
+            setPhase('idle');
+            onUnsupported?.(msg.permDenied);
+            return;
+          }
+          if (code === 'network' || code === 'language-not-supported' || code === 'audio-capture') {
+            shouldFallback = true;
+          } else if (code === 'no-speech') {
+            onUnsupported?.(msg.emptyClip);
+          }
+        };
+
+        recognition.onend = () => {
+          recognitionRef.current = null;
+          setPhase('idle');
+          if (autoStopTimerRef.current) {
+            window.clearTimeout(autoStopTimerRef.current);
+            autoStopTimerRef.current = null;
+          }
+          if (shouldFallback && !speechHadFinalRef.current && !cancelledRef.current) {
+            void startMediaRecorderFallback();
+          }
+        };
+
+        recognitionRef.current = recognition;
+        recognition.start();
+        setPhase('recording');
+        onUnsupported?.(msg.listeningToast);
+
+        autoStopTimerRef.current = window.setTimeout(() => {
+          stopAll();
+        }, 20000);
+        return;
+      } catch {
+        recognitionRef.current = null;
+      }
+    }
+
+    // Fallback to MediaRecorder + server-side Gemini transcription
+    await startMediaRecorderFallback();
+  };
+
   const title = phase === 'recording' ? msg.stopTip : msg.startTip;
 
   return (
@@ -272,12 +413,12 @@ export function VoiceInputButton({
       title={title}
       aria-label={title}
       aria-pressed={phase === 'recording'}
-      className={`flex shrink-0 items-center justify-center rounded-md p-1.5 transition-colors disabled:opacity-50 cursor-pointer ${
+      className={`flex shrink-0 items-center justify-center rounded-md p-2 transition-colors disabled:opacity-50 cursor-pointer ${
         phase === 'recording'
           ? 'bg-rose-500 text-white ring-2 ring-rose-400/60'
           : phase === 'transcribing'
             ? 'bg-[#E5B84B]/20 text-[#F2CF73]'
-            : 'text-[#F2CF73]/85 hover:bg-[#2B1A4D] hover:text-[#F2CF73]'
+            : 'text-[#F2CF73]/90 hover:bg-[#2B1A4D] hover:text-[#F2CF73]'
       } ${className}`}
     >
       {phase === 'transcribing' ? (

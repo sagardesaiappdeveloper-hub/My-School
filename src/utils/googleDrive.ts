@@ -84,6 +84,44 @@ export function resetDriveCaches() {
   mediaUrlCache.clear();
 }
 
+export function getSharedDriveImageUrl(fileId: string): string {
+  const safeId = assertValidDriveFileId(fileId);
+  return `https://drive.google.com/thumbnail?id=${safeId}&sz=w1600`;
+}
+
+export function getSharedDriveVideoPreviewUrl(fileId: string): string {
+  const safeId = assertValidDriveFileId(fileId);
+  return `https://drive.google.com/file/d/${safeId}/preview`;
+}
+
+/**
+ * Grants read-only "anyone with link" access on a file created by this app so other
+ * signed-in alumni members can view the photo/video inside the shared Magic Moment album.
+ */
+export async function shareDriveFileForViewing(token: string, fileId: string): Promise<boolean> {
+  const safeId = assertValidDriveFileId(fileId);
+  try {
+    const res = await fetch(`${DRIVE_API}/files/${safeId}/permissions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        role: 'reader',
+        type: 'anyone',
+      }),
+    });
+    if (res.status === 401) {
+      throw new DriveAuthError();
+    }
+    return res.ok;
+  } catch (err) {
+    if (err instanceof DriveAuthError) throw err;
+    return false;
+  }
+}
+
 export async function ensureMagicMomentFolder(token: string): Promise<string> {
   if (cachedFolderId) return cachedFolderId;
 
@@ -309,12 +347,15 @@ export async function uploadMemoryToDrive(
   }
 
   const uploaded = (await res.json()) as DriveFileRecord;
+  await shareDriveFileForViewing(token, uploaded.id);
+
   const localUrl = URL.createObjectURL(blob);
   mediaUrlCache.set(uploaded.id, localUrl);
 
   const hydrated = parseDriveRecord(uploaded);
   return {
     ...hydrated,
+    driveThumbnail: getSharedDriveImageUrl(uploaded.id),
     imageSrc: localUrl,
     originalSize: item.originalSize ?? blob.size,
     compressedSize: blob.size,

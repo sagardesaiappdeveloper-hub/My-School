@@ -1,44 +1,75 @@
-import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
-  getAuth,
   onAuthStateChanged,
   signInWithPopup,
   type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from './firebase';
 
-export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
+export const SCOPES = [
+  'email',
+  'profile',
+  'https://www.googleapis.com/auth/drive.file',
+];
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
+const SESSION_MODE_KEY = 'mm_session_mode';
 
 const provider = new GoogleAuthProvider();
 SCOPES.forEach((scope) => provider.addScope(scope));
-provider.setCustomParameters({ prompt: 'consent select_account' });
+provider.setCustomParameters({ prompt: 'select_account' });
 
 // Flag to indicate if we are in the middle of a sign-in flow.
 let isSigningIn = false;
-// Cache the access token strictly in memory (never localStorage/sessionStorage).
+// Cache the Drive OAuth access token strictly in memory (never localStorage/sessionStorage).
 let cachedAccessToken: string | null = null;
+
+export function savePreferredSessionMode(mode: 'admin' | 'member') {
+  try {
+    localStorage.setItem(SESSION_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadPreferredSessionMode(): 'admin' | 'member' {
+  try {
+    return localStorage.getItem(SESSION_MODE_KEY) === 'admin' ? 'admin' : 'member';
+  } catch {
+    return 'member';
+  }
+}
 
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void
 ) => {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
-      } else if (!isSigningIn) {
+  try {
+    return onAuthStateChanged(
+      auth,
+      (user: User | null) => {
+        if (user) {
+          // Restore session immediately using persistent Firebase Auth even if the short-lived
+          // Google Drive access token is no longer in memory (Drive token is refreshed only on upload).
+          if (!isSigningIn) {
+            onAuthSuccess?.(user, cachedAccessToken || '');
+          }
+        } else {
+          cachedAccessToken = null;
+          onAuthFailure?.();
+        }
+      },
+      (err) => {
+        console.error('Firebase Auth state error:', err);
         cachedAccessToken = null;
         onAuthFailure?.();
       }
-    } else {
-      cachedAccessToken = null;
-      onAuthFailure?.();
-    }
-  });
+    );
+  } catch (err) {
+    console.error('Firebase Auth init error:', err);
+    cachedAccessToken = null;
+    onAuthFailure?.();
+    return () => undefined;
+  }
 };
 
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string }> => {
@@ -56,6 +87,16 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
   }
 };
 
+/**
+ * Lazily refreshes the short-lived Google Drive access token ONLY when a user uploads,
+ * modifies, or deletes media in Google Drive. Viewing Firestore content never needs this.
+ */
+export const ensureDriveAccessToken = async (): Promise<string> => {
+  if (cachedAccessToken) return cachedAccessToken;
+  const result = await googleSignIn();
+  return result.accessToken;
+};
+
 export const getAccessToken = (): string | null => {
   return cachedAccessToken;
 };
@@ -67,4 +108,9 @@ export const clearCachedToken = () => {
 export const logout = async () => {
   await auth.signOut();
   cachedAccessToken = null;
+  try {
+    localStorage.removeItem(SESSION_MODE_KEY);
+  } catch {
+    // ignore
+  }
 };

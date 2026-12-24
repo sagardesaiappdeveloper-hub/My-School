@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx';
 import type { Translations } from '../i18n';
 import type { FriendContact, Language } from '../types';
 import { optimizeImageFile } from '../utils/mediaOptimizer';
-import { sanitizePhoneDigits, sanitizePlainText } from '../utils/security';
+import { sanitizeBirthDate, sanitizePhoneDigits, sanitizePlainText } from '../utils/security';
 import { VoiceInputButton } from './VoiceInputButton';
 
 export interface FriendDraft {
@@ -14,6 +14,7 @@ export interface FriendDraft {
   village: string;
   currentLocation: string;
   school: string;
+  birthDate: string;
 }
 
 interface FriendImportModalProps {
@@ -34,6 +35,7 @@ function makeDraft(raw: Partial<FriendDraft>, idx: number): FriendDraft {
     village: sanitizePlainText(raw.village, 80),
     currentLocation: sanitizePlainText(raw.currentLocation, 100),
     school: sanitizePlainText(raw.school, 100),
+    birthDate: sanitizeBirthDate(raw.birthDate),
   };
 }
 
@@ -93,6 +95,9 @@ function matchHeaderKey(header: string): keyof Omit<FriendDraft, 'id'> | null {
   }
   if (/school|batch|college|class|शाळा|बॅच|स्कूल|बैच|हायस्कुल|विद्यालय/.test(h)) {
     return 'school';
+  }
+  if (/birth|dob|bday|वाढदिवस|जन्मतारीख|जन्मदिन|जन्म/.test(h)) {
+    return 'birthDate';
   }
   return null;
 }
@@ -175,6 +180,7 @@ export function FriendImportModal({ language, t, onImport, onClose, onNotify }: 
                 currentLocation:
                   colMap.currentLocation !== undefined ? String(row[colMap.currentLocation] ?? '') : '',
                 school: colMap.school !== undefined ? String(row[colMap.school] ?? '') : '',
+                birthDate: colMap.birthDate !== undefined ? sanitizeBirthDate(row[colMap.birthDate]) : '',
               },
               r
             )
@@ -185,6 +191,7 @@ export function FriendImportModal({ language, t, onImport, onClose, onNotify }: 
                 village: String(row[2] ?? ''),
                 currentLocation: String(row[3] ?? ''),
                 school: String(row[4] ?? ''),
+                birthDate: sanitizeBirthDate(row[5]),
               },
               r
             );
@@ -274,6 +281,7 @@ export function FriendImportModal({ language, t, onImport, onClose, onNotify }: 
       village: sanitizePlainText(r.village, 80),
       currentLocation: sanitizePlainText(r.currentLocation, 100),
       school: sanitizePlainText(r.school, 100),
+      birthDate: sanitizeBirthDate(r.birthDate),
       isBlocked: false,
       canViewOthersPhones: true,
       hideMyPhone: false,
@@ -434,6 +442,7 @@ export function FriendImportModal({ language, t, onImport, onClose, onNotify }: 
                     <th className="px-2.5 py-2 font-medium">{t.friends.villageLabel}</th>
                     <th className="px-2.5 py-2 font-medium">{t.friends.locationLabel}</th>
                     <th className="px-2.5 py-2 font-medium">{t.friends.schoolLabel}</th>
+                    <th className="px-2.5 py-2 font-medium">वाढदिवस</th>
                     <th className="w-10 px-2 py-2" />
                   </tr>
                 </thead>
@@ -473,6 +482,14 @@ export function FriendImportModal({ language, t, onImport, onClose, onNotify }: 
                           value={row.school}
                           onChange={(e) => updateDraft(row.id, 'school', e.target.value)}
                           className="w-full rounded bg-[#1A0F30] px-2 py-1 text-[#FAF5E9] outline-none focus:ring-1 focus:ring-[#E5B84B]"
+                        />
+                      </td>
+                      <td className="p-1.5">
+                        <input
+                          type="date"
+                          value={row.birthDate}
+                          onChange={(e) => updateDraft(row.id, 'birthDate', e.target.value)}
+                          className="w-full rounded bg-[#1A0F30] px-2 py-1 text-[#FAF5E9] outline-none focus:ring-1 focus:ring-[#E5B84B] [color-scheme:dark]"
                         />
                       </td>
                       <td className="p-1.5 text-center">

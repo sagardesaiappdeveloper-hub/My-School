@@ -8,6 +8,7 @@ import {
   type MemoryCategory,
   type MemoryItem,
 } from '../types';
+import { detectImageRotationFromBlob } from '../utils/autoOrient';
 import {
   formatBytes,
   getSavingsPercent,
@@ -35,6 +36,7 @@ interface MemoryFormModalProps {
   onUpdateMetadata: (memory: MemoryItem) => Promise<void>;
   onClose: () => void;
   onNotify?: (msg: string) => void;
+  autoStraighten?: boolean;
 }
 
 interface PendingMediaItem {
@@ -77,6 +79,7 @@ export function MemoryFormModal({
   onUpdateMetadata,
   onClose,
   onNotify,
+  autoStraighten = true,
 }: MemoryFormModalProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const isEditing = Boolean(initialMemory);
@@ -142,10 +145,12 @@ export function MemoryFormModal({
             : q
         )
       );
+      return result;
     } catch {
       setQueue((prev) =>
         prev.map((q) => (q.id === item.id ? { ...q, processing: false, progress: 100 } : q))
       );
+      return null;
     }
   };
 
@@ -187,8 +192,25 @@ export function MemoryFormModal({
       setQueue((prev) => [...prev, ...added]);
       setError('');
       // Process sequentially so browser stays smooth and never freezes on huge batches
+      let autoRotatedCount = 0;
       for (const item of added) {
-        await optimizeSingle(item, 0);
+        const result = await optimizeSingle(item, 0);
+        if (autoStraighten && item.mediaType === 'image' && result?.blob) {
+          const detected = await detectImageRotationFromBlob(result.blob);
+          if (detected !== 0) {
+            await optimizeSingle(item, detected);
+            autoRotatedCount += 1;
+          }
+        }
+      }
+      if (autoRotatedCount > 0) {
+        onNotify?.(
+          language === 'mr'
+            ? `${autoRotatedCount} आडवे फोटो आपोआप सरळ केले गेले!`
+            : language === 'hi'
+              ? `${autoRotatedCount} टेढ़े फोटो अपने आप सीधे किए गए!`
+              : `${autoRotatedCount} sideways photo(s) automatically straightened.`
+        );
       }
     }
     setWarning(skipped > 0 ? t.uploadModal.unsupportedSkipped : '');
@@ -308,7 +330,8 @@ export function MemoryFormModal({
           fileName: item.fileName,
           originalSize: item.originalSize,
           compressedSize: item.compressedSize,
-          rotation: item.rotation,
+          // Rotation is already baked into the uploaded pixels by optimizeImageFile/optimizeVideoFile
+          rotation: 0,
           isFavorite: false,
           frame: 'none',
           adjustments: { ...DEFAULT_ADJUSTMENTS },

@@ -1,0 +1,589 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'sagardesaiappdeveloper@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isCallerBlocked() {
+      return !isAdmin() &&
+        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.isBlocked == true;
+    }
+
+    function canCallerPost() {
+      return isAdmin() || (
+        !isCallerBlocked() &&
+        (
+          !exists(/databases/$(database)/documents/members/$(request.auth.uid)) ||
+          get(/databases/$(database)/documents/members/$(request.auth.uid)).data.canPost == true
+        )
+      );
+    }
+
+    function isValidApprovalStatus(status) {
+      return status is string && status in ['pending', 'approved', 'rejected'];
+    }
+
+    function isValidPhoneVisibility(v) {
+      return v is string && v in ['all', 'admin_only', 'selected', 'none'];
+    }
+
+    function isValidLocalizedText(m, maxLen) {
+      return m is map &&
+        m.keys().hasAll(['mr', 'hi', 'en']) &&
+        m.keys().hasOnly(['mr', 'hi', 'en']) &&
+        m.mr is string && m.mr.size() <= maxLen &&
+        m.hi is string && m.hi.size() <= maxLen &&
+        m.en is string && m.en.size() <= maxLen;
+    }
+
+    function isValidAdjustments(a) {
+      return a is map &&
+        a.keys().hasAll(['brightness', 'contrast', 'saturation', 'warmth', 'fade', 'vignette', 'grayscale', 'presetId']) &&
+        a.keys().hasOnly(['brightness', 'contrast', 'saturation', 'warmth', 'fade', 'vignette', 'grayscale', 'presetId']) &&
+        a.brightness is number && a.brightness >= 0 && a.brightness <= 200 &&
+        a.contrast is number && a.contrast >= 0 && a.contrast <= 200 &&
+        a.saturation is number && a.saturation >= 0 && a.saturation <= 200 &&
+        a.warmth is number && a.warmth >= 0 && a.warmth <= 100 &&
+        a.fade is number && a.fade >= 0 && a.fade <= 100 &&
+        a.vignette is number && a.vignette >= 0 && a.vignette <= 100 &&
+        a.grayscale is number && a.grayscale >= 0 && a.grayscale <= 100 &&
+        a.presetId is string && a.presetId.size() <= 40;
+    }
+
+    function isValidMemory(d) {
+      return d.keys().hasAll([
+          'id', 'ownerUid', 'driveFileId', 'title', 'story', 'location', 'year',
+          'category', 'friends', 'mediaType', 'mimeType', 'fileName',
+          'originalSize', 'compressedSize', 'rotation', 'isFavorite',
+          'frame', 'adjustments', 'approvalStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'ownerUid', 'driveFileId', 'driveThumbnail', 'title', 'story', 'location', 'year',
+          'category', 'friends', 'mediaType', 'mimeType', 'fileName',
+          'originalSize', 'compressedSize', 'rotation', 'isFavorite',
+          'frame', 'adjustments', 'approvalStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(d.id) &&
+        d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128 &&
+        isValidId(d.driveFileId) &&
+        (!('driveThumbnail' in d) || (d.driveThumbnail is string && d.driveThumbnail.size() <= 1024)) &&
+        isValidLocalizedText(d.title, 150) &&
+        isValidLocalizedText(d.story, 1200) &&
+        isValidLocalizedText(d.location, 150) &&
+        d.year is string && d.year.size() <= 12 &&
+        d.category is string && d.category in ['classroom', 'picnic', 'farewell', 'festivals', 'reunion'] &&
+        d.friends is list && d.friends.size() <= 30 &&
+        (d.friends.size() == 0 || (d.friends[0] is string && d.friends[0].size() <= 80)) &&
+        d.mediaType is string && d.mediaType in ['image', 'video'] &&
+        d.mimeType is string && d.mimeType.size() <= 80 &&
+        d.fileName is string && d.fileName.size() <= 180 &&
+        d.originalSize is number && d.originalSize >= 0 &&
+        d.compressedSize is number && d.compressedSize >= 0 &&
+        d.rotation is number && d.rotation in [0, 90, 180, 270] &&
+        d.isFavorite is bool &&
+        d.frame is string && d.frame in ['none', 'gold', 'royal', 'polaroid', 'antique'] &&
+        isValidAdjustments(d.adjustments) &&
+        isValidApprovalStatus(d.approvalStatus) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidNote(d) {
+      return d.keys().hasAll(['id', 'ownerUid', 'author', 'batch', 'message', 'approvalStatus', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'ownerUid', 'author', 'batch', 'message', 'approvalStatus', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128 &&
+        d.author is string && d.author.size() >= 1 && d.author.size() <= 100 &&
+        d.batch is string && d.batch.size() <= 50 &&
+        isValidLocalizedText(d.message, 1000) &&
+        isValidApprovalStatus(d.approvalStatus) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidFriend(d) {
+      return d.keys().hasAll([
+          'id', 'ownerUid', 'name', 'village', 'currentLocation', 'school',
+          'isBlocked', 'canViewOthersPhones', 'hideMyPhone', 'hasPhone',
+          'approvalStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'village', 'currentLocation', 'school',
+          'isBlocked', 'canViewOthersPhones', 'hideMyPhone', 'phoneVisibility', 'allowedViewerUids', 'birthDate', 'hasPhone',
+          'approvalStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(d.id) &&
+        d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128 &&
+        d.name is string && d.name.size() >= 1 && d.name.size() <= 120 &&
+        d.village is string && d.village.size() <= 100 &&
+        d.currentLocation is string && d.currentLocation.size() <= 120 &&
+        d.school is string && d.school.size() <= 120 &&
+        d.isBlocked is bool &&
+        d.canViewOthersPhones is bool &&
+        d.hideMyPhone is bool &&
+        (!('phoneVisibility' in d) || isValidPhoneVisibility(d.phoneVisibility)) &&
+        (!('allowedViewerUids' in d) || (
+          d.allowedViewerUids is list &&
+          d.allowedViewerUids.size() <= 50 &&
+          (d.allowedViewerUids.size() == 0 || (d.allowedViewerUids[0] is string && d.allowedViewerUids[0].size() <= 128))
+        )) &&
+        (!('birthDate' in d) || (
+          d.birthDate is string &&
+          d.birthDate.size() <= 10 &&
+          d.birthDate.matches('^$|^\\d{4}-\\d{2}-\\d{2}$')
+        )) &&
+        d.hasPhone is bool &&
+        isValidApprovalStatus(d.approvalStatus) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidFriendPrivate(d) {
+      return d.keys().hasAll(['ownerUid', 'phone', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['ownerUid', 'phone', 'createdAt', 'updatedAt']) &&
+        d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128 &&
+        d.phone is string && d.phone.size() <= 20 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidMemberProfile(d, uid) {
+      return d.keys().hasAll(['uid', 'displayName', 'email', 'isBlocked', 'canPost', 'role', 'createdAt', 'lastActiveAt']) &&
+        d.keys().hasOnly(['uid', 'displayName', 'email', 'isBlocked', 'canPost', 'role', 'createdAt', 'lastActiveAt']) &&
+        d.uid is string && d.uid == uid &&
+        d.displayName is string && d.displayName.size() <= 120 &&
+        d.email is string && d.email.size() <= 160 &&
+        d.isBlocked is bool &&
+        d.canPost is bool &&
+        d.role is string && d.role in ['admin', 'member'] &&
+        d.createdAt is timestamp &&
+        d.lastActiveAt is timestamp;
+    }
+
+    function isValidEventType(t) {
+      return t is string && t in [
+        'birthday', 'wedding', 'anniversary', 'puja', 'vastushanti',
+        'naamkaran', 'munj', 'sakharpuda', 'gruhpravesh', 'other'
+      ];
+    }
+
+    function isValidFamilyEvent(d) {
+      return d.keys().hasAll([
+          'id', 'ownerUid', 'eventType', 'hostName', 'honoreeName', 'eventDate',
+          'eventDay', 'eventTime', 'venue', 'fullAddress', 'inviterName',
+          'contactPhone', 'specialInfo', 'cardTitle', 'cardBlessing', 'cardTheme',
+          'approvalStatus', 'rejectionReason', 'guestCount', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'ownerUid', 'ownerEmail', 'eventType', 'hostName', 'honoreeName', 'eventDate',
+          'eventDay', 'eventTime', 'venue', 'fullAddress', 'inviterName',
+          'contactPhone', 'specialInfo', 'cardTitle', 'cardBlessing', 'cardTheme',
+          'photoDriveFileId', 'photoUrl', 'approvalStatus', 'rejectionReason',
+          'guestCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(d.id) &&
+        d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128 &&
+        (!('ownerEmail' in d) || (d.ownerEmail is string && d.ownerEmail.size() <= 160)) &&
+        isValidEventType(d.eventType) &&
+        d.hostName is string && d.hostName.size() >= 1 && d.hostName.size() <= 120 &&
+        d.honoreeName is string && d.honoreeName.size() <= 180 &&
+        d.eventDate is string && d.eventDate.size() <= 12 &&
+        d.eventDay is string && d.eventDay.size() <= 30 &&
+        d.eventTime is string && d.eventTime.size() <= 60 &&
+        d.venue is string && d.venue.size() <= 180 &&
+        d.fullAddress is string && d.fullAddress.size() <= 400 &&
+        d.inviterName is string && d.inviterName.size() <= 150 &&
+        d.contactPhone is string && d.contactPhone.size() <= 20 &&
+        d.specialInfo is string && d.specialInfo.size() <= 1000 &&
+        d.cardTitle is string && d.cardTitle.size() <= 150 &&
+        d.cardBlessing is string && d.cardBlessing.size() <= 200 &&
+        d.cardTheme is string && d.cardTheme.size() <= 40 &&
+        (!('photoDriveFileId' in d) || (d.photoDriveFileId is string && d.photoDriveFileId.size() <= 128)) &&
+        (!('photoUrl' in d) || (d.photoUrl is string && d.photoUrl.size() <= 1024)) &&
+        isValidApprovalStatus(d.approvalStatus) &&
+        d.rejectionReason is string && d.rejectionReason.size() <= 400 &&
+        d.guestCount is number && d.guestCount >= 0 && d.guestCount <= 5000 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidInvitee(d) {
+      return d.keys().hasAll(['id', 'ownerUid', 'name', 'phone', 'village', 'address', 'familyCount', 'sourceFile', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'ownerUid', 'name', 'phone', 'village', 'address', 'familyCount', 'sourceFile', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128 &&
+        d.name is string && d.name.size() <= 120 &&
+        d.phone is string && d.phone.size() <= 20 &&
+        d.village is string && d.village.size() <= 100 &&
+        d.address is string && d.address.size() <= 300 &&
+        d.familyCount is number && d.familyCount >= 1 && d.familyCount <= 100 &&
+        d.sourceFile is string && d.sourceFile.size() <= 160 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidSettings(d) {
+      return d.keys().hasAll(['requireApproval', 'updatedAt']) &&
+        d.keys().hasOnly(['requireApproval', 'updatedAt']) &&
+        d.requireApproval is bool &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(d, uid) {
+      return d.keys().hasAll(['uid', 'createdAt']) &&
+        d.keys().hasOnly(['uid', 'createdAt']) &&
+        d.uid is string && d.uid == uid &&
+        d.createdAt is timestamp;
+    }
+
+    function canReadFriendPhoneDoc(friendId) {
+      let f = get(/databases/$(database)/documents/friends/$(friendId)).data;
+      return !isCallerBlocked() && (
+        (!('phoneVisibility' in f) && (isAdmin() || f.ownerUid == request.auth.uid || (f.approvalStatus == 'approved' && f.hideMyPhone == false))) ||
+        (('phoneVisibility' in f) && f.phoneVisibility == 'none' && false) ||
+        (('phoneVisibility' in f) && f.phoneVisibility == 'admin_only' && (isAdmin() || f.ownerUid == request.auth.uid)) ||
+        (('phoneVisibility' in f) && f.phoneVisibility == 'selected' && (
+          isAdmin() ||
+          f.ownerUid == request.auth.uid ||
+          (f.approvalStatus == 'approved' && ('allowedViewerUids' in f) && request.auth.uid in f.allowedViewerUids)
+        )) ||
+        (('phoneVisibility' in f) && f.phoneVisibility == 'all' && (
+          isAdmin() ||
+          f.ownerUid == request.auth.uid ||
+          f.approvalStatus == 'approved'
+        ))
+      );
+    }
+
+    // Startup connectivity check (signed-in read-only)
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Member accounts registry (email PII readable only by owner and admin)
+    match /members/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidMemberProfile(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().lastActiveAt == request.time &&
+        (
+          (isBootstrappedAdmin() && incoming().role == 'admin') ||
+          (incoming().role == 'member' && incoming().isBlocked == false && incoming().canPost == true)
+        );
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        isValidMemberProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().lastActiveAt == request.time && (
+          isAdmin() || (
+            request.auth.uid == uid &&
+            incoming().email == existing().email &&
+            incoming().isBlocked == existing().isBlocked &&
+            incoming().canPost == existing().canPost &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastActiveAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Shared memories metadata
+    match /memories/{memoryId} {
+      allow get: if isSignedIn() && isValidId(memoryId) && (
+        existing().approvalStatus == 'approved' ||
+        existing().ownerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().approvalStatus == 'approved' ||
+        existing().ownerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerified() &&
+        canCallerPost() &&
+        isValidId(memoryId) &&
+        isValidMemory(incoming()) &&
+        incoming().id == memoryId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().approvalStatus == 'pending');
+      allow update: if isVerified() &&
+        isValidId(memoryId) &&
+        isValidMemory(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().driveFileId == existing().driveFileId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            !isCallerBlocked() &&
+            existing().ownerUid == request.auth.uid &&
+            incoming().approvalStatus == existing().approvalStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'story', 'location', 'year', 'category',
+              'friends', 'frame', 'adjustments', 'rotation', 'isFavorite', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(memoryId) && (
+        isAdmin() || existing().ownerUid == request.auth.uid
+      );
+    }
+
+    // Shared friendship wall notes
+    match /notes/{noteId} {
+      allow get: if isSignedIn() && isValidId(noteId) && (
+        existing().approvalStatus == 'approved' ||
+        existing().ownerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().approvalStatus == 'approved' ||
+        existing().ownerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerified() &&
+        canCallerPost() &&
+        isValidId(noteId) &&
+        isValidNote(incoming()) &&
+        incoming().id == noteId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().approvalStatus == 'pending');
+      allow update: if isVerified() &&
+        isValidId(noteId) &&
+        isValidNote(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isVerified() && isValidId(noteId) && (
+        isAdmin() || existing().ownerUid == request.auth.uid
+      );
+    }
+
+    // Shared friends directory (public non-PII fields + database-enforced visibility flags)
+    match /friends/{friendId} {
+      allow get: if isSignedIn() && isValidId(friendId) && (
+        existing().approvalStatus == 'approved' ||
+        existing().ownerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().approvalStatus == 'approved' ||
+        existing().ownerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerified() &&
+        canCallerPost() &&
+        isValidId(friendId) &&
+        isValidFriend(incoming()) &&
+        incoming().id == friendId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (
+          incoming().approvalStatus == 'pending' &&
+          incoming().isBlocked == false &&
+          incoming().canViewOthersPhones == true &&
+          (!('phoneVisibility' in incoming()) || incoming().phoneVisibility in ['all', 'admin_only', 'none'])
+        ));
+      allow update: if isVerified() &&
+        isValidId(friendId) &&
+        isValidFriend(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            !isCallerBlocked() &&
+            existing().ownerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['hideMyPhone', 'phoneVisibility', 'birthDate', 'updatedAt']) &&
+            (!('phoneVisibility' in incoming()) || incoming().phoneVisibility in ['all', 'admin_only', 'none'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(friendId) && isAdmin();
+
+      // Isolated PII subcollection for friend phone number
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(friendId) && docId == 'contact' &&
+          exists(/databases/$(database)/documents/friends/$(friendId)) &&
+          canReadFriendPhoneDoc(friendId);
+        allow list: if isAdmin();
+        allow create: if isVerified() &&
+          isValidId(friendId) &&
+          docId == 'contact' &&
+          isValidFriendPrivate(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/friends/$(friendId)) && (
+            (isAdmin() && incoming().ownerUid == getAfter(/databases/$(database)/documents/friends/$(friendId)).data.ownerUid) ||
+            (
+              !isCallerBlocked() &&
+              incoming().ownerUid == request.auth.uid &&
+              getAfter(/databases/$(database)/documents/friends/$(friendId)).data.ownerUid == request.auth.uid
+            )
+          );
+        allow update: if isVerified() &&
+          isValidId(friendId) &&
+          docId == 'contact' &&
+          isValidFriendPrivate(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isAdmin();
+        allow delete: if isVerified() && isValidId(friendId) && docId == 'contact' && isAdmin();
+      }
+    }
+
+    // Family Events & Marathi digital invitations (strict admin approval before public display)
+    match /events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (
+        existing().approvalStatus == 'approved' ||
+        existing().ownerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().approvalStatus == 'approved' ||
+        existing().ownerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerified() &&
+        canCallerPost() &&
+        isValidId(eventId) &&
+        isValidFamilyEvent(incoming()) &&
+        incoming().id == eventId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (incoming().approvalStatus == 'pending' && incoming().rejectionReason == ''));
+      allow update: if isVerified() &&
+        isValidId(eventId) &&
+        isValidFamilyEvent(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            !isCallerBlocked() &&
+            existing().ownerUid == request.auth.uid && (
+              // Allow updating only guestCount without resetting approval
+              incoming().diff(existing()).affectedKeys().hasOnly(['guestCount', 'updatedAt']) ||
+              // Any content edit by member puts event back in pending review
+              (incoming().approvalStatus == 'pending' && incoming().rejectionReason == '')
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(eventId) && (
+        isAdmin() || existing().ownerUid == request.auth.uid
+      );
+
+      // Strictly private invited guest list rows (ONLY event owner and admin)
+      match /invitees/{inviteeId} {
+        allow get, list: if isVerified() && isValidId(eventId) && (
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/events/$(eventId)) &&
+            get(/databases/$(database)/documents/events/$(eventId)).data.ownerUid == request.auth.uid)
+        );
+        allow create: if isVerified() &&
+          isValidId(eventId) &&
+          isValidId(inviteeId) &&
+          isValidInvitee(incoming()) &&
+          incoming().id == inviteeId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/events/$(eventId)) && (
+            isAdmin() ||
+            (
+              !isCallerBlocked() &&
+              incoming().ownerUid == request.auth.uid &&
+              get(/databases/$(database)/documents/events/$(eventId)).data.ownerUid == request.auth.uid
+            )
+          );
+        allow update: if isVerified() &&
+          isValidId(eventId) &&
+          isValidId(inviteeId) &&
+          isValidInvitee(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/events/$(eventId)) && (
+            isAdmin() ||
+            (!isCallerBlocked() && get(/databases/$(database)/documents/events/$(eventId)).data.ownerUid == request.auth.uid)
+          );
+        allow delete: if isVerified() &&
+          isValidId(eventId) &&
+          isValidId(inviteeId) &&
+          exists(/databases/$(database)/documents/events/$(eventId)) && (
+            isAdmin() ||
+            (!isCallerBlocked() && get(/databases/$(database)/documents/events/$(eventId)).data.ownerUid == request.auth.uid)
+          );
+      }
+    }
+
+    // Global app settings (admin managed)
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && settingId == 'app';
+      allow create, update: if isVerified() &&
+        settingId == 'app' &&
+        isValidSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if false;
+    }
+
+    // Additional admin UIDs (managed strictly by bootstrapped owner admin)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (
+        request.auth.uid == adminUid || isAdmin()
+      );
+      allow create, update: if isBootstrappedAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminRecord(incoming(), adminUid) &&
+        incoming().createdAt == request.time;
+      allow delete: if isBootstrappedAdmin() && isValidId(adminUid);
+    }
+  }
+}

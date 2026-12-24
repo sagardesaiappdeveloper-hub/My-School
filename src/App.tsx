@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  ArrowLeft,
   Cloud,
   Download,
   Loader2,
@@ -13,48 +14,122 @@ import {
   SlidersHorizontal,
   Upload,
   Users,
-  X,
 } from 'lucide-react';
 import { AdminApprovalQueue } from './components/AdminApprovalQueue';
+import { BirthdayRemindersBanner } from './components/BirthdayRemindersBanner';
 import { BrandLogo } from './components/BrandLogo';
+import { CreatorBadge } from './components/CreatorBadge';
 import { ConfirmModal } from './components/ConfirmModal';
+import { EventCalendar } from './components/EventCalendar';
+import { EventRemindersBanner } from './components/EventRemindersBanner';
+import { FamilyEventsSection } from './components/FamilyEventsSection';
 import { FriendsDirectory } from './components/FriendsDirectory';
+import { SideMenuDrawer, type AppPage } from './components/SideMenuDrawer';
 import { FriendshipWall } from './components/FriendshipWall';
 import { GoogleConnectScreen, type LoginIntent } from './components/GoogleConnectScreen';
-import { LightboxModal } from './components/LightboxModal';
-import { MemoryFormModal, type UploadQueuePayload } from './components/MemoryFormModal';
+import type { UploadQueuePayload } from './components/MemoryFormModal';
 import { MemoryGallery } from './components/MemoryGallery';
 import { MemoryImage } from './components/MemoryImage';
 import { PhotoRefreshStudio } from './components/PhotoRefreshStudio';
-import { SlideshowModal } from './components/SlideshowModal';
 import { SlideshowSection } from './components/SlideshowSection';
+
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const EventFormModal = lazy(() =>
+  import('./components/EventFormModal').then((m) => ({ default: m.EventFormModal }))
+);
+const GuestListModal = lazy(() =>
+  import('./components/GuestListModal').then((m) => ({ default: m.GuestListModal }))
+);
+const InvitationPreviewModal = lazy(() =>
+  import('./components/InvitationPreviewModal').then((m) => ({ default: m.InvitationPreviewModal }))
+);
+const LightboxModal = lazy(() =>
+  import('./components/LightboxModal').then((m) => ({ default: m.LightboxModal }))
+);
+const MemoryFormModal = lazy(() =>
+  import('./components/MemoryFormModal').then((m) => ({ default: m.MemoryFormModal }))
+);
+const SlideshowModal = lazy(() =>
+  import('./components/SlideshowModal').then((m) => ({ default: m.SlideshowModal }))
+);
 import { HERO_IMAGE } from './data/seed';
 import { TRANSLATIONS } from './i18n';
-import type {
-  FrameStyle,
-  FriendContact,
-  FriendshipNote,
-  Language,
-  MemoryItem,
-  MusicTrackId,
-  PhotoAdjustments,
-  SlideshowTransition,
+import {
+  DEFAULT_ADJUSTMENTS,
+  type FamilyEvent,
+  type FrameStyle,
+  type FriendContact,
+  type FriendshipNote,
+  type Language,
+  type MemberProfile,
+  type MemoryItem,
+  type MusicTrackId,
+  type PhoneVisibility,
+  type PhotoAdjustments,
+  type SlideshowTransition,
 } from './types';
-import { clearCachedToken, googleSignIn, initAuth, logout } from './utils/googleAuth';
+import {
+  createSharedEvent,
+  deleteSharedEvent,
+  fetchAllMembers,
+  fetchSharedEvents,
+  updateMemberAccess,
+  updateMyFriendPhonePrivacy,
+  updateSharedEvent,
+  upsertMyMemberProfile,
+} from './utils/eventsStore';
+import { testFirestoreConnection } from './utils/firebase';
+import {
+  clearCachedToken,
+  ensureDriveAccessToken,
+  googleSignIn,
+  initAuth,
+  loadPreferredSessionMode,
+  logout,
+  savePreferredSessionMode,
+} from './utils/googleAuth';
 import {
   DriveAuthError,
   deleteDriveMemory,
   fetchDriveMediaBlobUrl,
+  getSharedDriveImageUrl,
   listDriveMemories,
   loadDriveFriends,
   loadDriveNotes,
   resetDriveCaches,
-  saveDriveFriends,
   saveDriveNotes,
   updateDriveMemoryMetadata,
   uploadMemoryToDrive,
 } from './utils/googleDrive';
+import {
+  createSharedFriendsBatch,
+  createSharedMemory,
+  createSharedNote,
+  deleteSharedFriend,
+  deleteSharedMemory,
+  deleteSharedNote,
+  fetchAppSettings,
+  fetchSharedFriends,
+  fetchSharedMemories,
+  fetchSharedNotes,
+  saveRequireApprovalSetting,
+  syncAdminDriveToShared,
+  updateSharedFriend,
+  updateSharedMemory,
+  updateSharedNoteApproval,
+} from './utils/sharedStore';
+import {
+  clearCheckedOrientIds,
+  detectMemoryRotation,
+  getCheckedOrientIds,
+  loadAutoOrientEnabled,
+  markOrientChecked,
+  saveAutoOrientEnabled,
+} from './utils/autoOrient';
 import { sanitizeImportedFriends, sanitizeImportedNotes, sanitizePlainText } from './utils/security';
+import { getUpcomingBirthdays, syncBirthdaysToServer } from './utils/pushNotifications';
 import { loadLanguage, saveLanguage } from './utils/storage';
 
 const LANGUAGES: Array<{ code: Language; label: string }> = [
@@ -89,6 +164,16 @@ export default function App() {
   const [viewRole, setViewRole] = useState<'admin' | 'member' | 'blocked'>('member');
   const [requireApproval, setRequireApproval] = useState(true);
 
+  // Members & Family Events state
+  const [myProfile, setMyProfile] = useState<MemberProfile | null>(null);
+  const [members, setMembers] = useState<MemberProfile[]>([]);
+  const [events, setEvents] = useState<FamilyEvent[]>([]);
+  const [eventFormOpen, setEventFormOpen] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<FamilyEvent | null>(null);
+  const [previewEvent, setPreviewEvent] = useState<FamilyEvent | null>(null);
+  const [guestListEvent, setGuestListEvent] = useState<FamilyEvent | null>(null);
+  const [deleteEventTarget, setDeleteEventTarget] = useState<FamilyEvent | null>(null);
+
   // Modals
   const [formOpen, setFormOpen] = useState(false);
   const [editingMemory, setEditingMemory] = useState<MemoryItem | null>(null);
@@ -97,7 +182,10 @@ export default function App() {
   const [deleteFriendTarget, setDeleteFriendTarget] = useState<FriendContact | null>(null);
   const [slideshowOpen, setSlideshowOpen] = useState(false);
   const [slideshowStartIndex, setSlideshowStartIndex] = useState(0);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sideMenuOpen, setSideMenuOpen] = useState(false);
+  const [activePage, setActivePage] = useState<AppPage>('home');
+  const backPressRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  const exitAllowedRef = useRef(false);
 
   // Slideshow Preferences
   const [track, setTrack] = useState<MusicTrackId>('golden_nostalgia');
@@ -107,6 +195,11 @@ export default function App() {
   const [shuffle, setShuffle] = useState<boolean>(false);
   const [showCaptions, setShowCaptions] = useState<boolean>(true);
   const [showGoldFrame, setShowGoldFrame] = useState<boolean>(true);
+
+  // Auto-straighten sideways photos preference & scan progress
+  const [autoStraighten, setAutoStraighten] = useState<boolean>(() => loadAutoOrientEnabled());
+  const [autoOrientProgress, setAutoOrientProgress] = useState<{ done: number; total: number } | null>(null);
+  const autoOrientRunningRef = useRef(false);
 
   // Toast & backup input
   const [toast, setToast] = useState<string | null>(null);
@@ -141,19 +234,89 @@ export default function App() {
   }, [language]);
 
   const fetchDriveWorkspace = useCallback(
-    async (accessToken: string) => {
+    async (accessToken: string, currentUser: User | null = user, adminFlag = isVerifiedAdmin && sessionMode === 'admin') => {
+      const uid = currentUser?.uid || '';
+      if (!uid) return;
       setLoadingDrive(true);
       setDriveError(null);
       try {
-        const [driveMemories, driveNotes, driveFriends] = await Promise.all([
-          listDriveMemories(accessToken),
-          loadDriveNotes(accessToken),
-          loadDriveFriends(accessToken),
-        ]);
-        setMemories(driveMemories);
-        setNotes(driveNotes);
-        setFriends(driveFriends);
-        const firstPhoto = driveMemories.find((m) => m.mediaType !== 'video');
+        void testFirestoreConnection();
+        const [sharedMemories, sharedNotes, sharedFriends, appSettings, sharedEvents, profile, memberList] =
+          await Promise.all([
+            fetchSharedMemories(adminFlag, uid),
+            fetchSharedNotes(adminFlag, uid),
+            fetchSharedFriends(adminFlag, uid),
+            fetchAppSettings(),
+            fetchSharedEvents(adminFlag, uid).catch(() => [] as FamilyEvent[]),
+            upsertMyMemberProfile(
+              uid,
+              currentUser?.displayName || '',
+              currentUser?.email || '',
+              Boolean(
+                currentUser?.emailVerified &&
+                  currentUser?.email?.toLowerCase() === 'sagardesaiappdeveloper@gmail.com'
+              )
+            ),
+            adminFlag ? fetchAllMembers(true).catch(() => [] as MemberProfile[]) : Promise.resolve([] as MemberProfile[]),
+          ]);
+
+        let finalMemories = sharedMemories;
+        let finalNotes = sharedNotes;
+        let finalFriends = sharedFriends;
+        setEvents(sharedEvents);
+        setMyProfile(profile);
+        setMembers(memberList);
+        setRequireApproval(appSettings.requireApproval);
+
+        // Admin auto-sync: share & register any existing Google Drive items into shared Firestore
+        if (adminFlag && accessToken) {
+          try {
+            const [driveMemories, driveNotes, driveFriends] = await Promise.all([
+              listDriveMemories(accessToken),
+              loadDriveNotes(accessToken),
+              loadDriveFriends(accessToken),
+            ]);
+            const syncedCount = await syncAdminDriveToShared(
+              accessToken,
+              driveMemories,
+              sharedMemories,
+              driveNotes,
+              sharedNotes,
+              driveFriends,
+              sharedFriends
+            );
+            if (syncedCount > 0) {
+              const [freshMems, freshNotes, freshFriends] = await Promise.all([
+                fetchSharedMemories(true, uid),
+                fetchSharedNotes(true, uid),
+                fetchSharedFriends(true, uid),
+              ]);
+              finalMemories = freshMems;
+              finalNotes = freshNotes;
+              finalFriends = freshFriends;
+              notify(
+                language === 'mr'
+                  ? `${syncedCount} जुन्या फाईल्स शेअर्ड अल्बममध्ये जोडल्या गेल्या!`
+                  : language === 'hi'
+                    ? `${syncedCount} पुरानी फ़ाइलें शेयर्ड एल्बम में जोड़ी गईं!`
+                    : `${syncedCount} items synced to the shared album.`
+              );
+            }
+          } catch (driveErr) {
+            if (driveErr instanceof DriveAuthError) {
+              handleSessionExpired();
+              if (driveErr.message && driveErr.message !== 'Google Drive session expired') {
+                setAuthNotice(driveErr.message);
+              }
+              return;
+            }
+          }
+        }
+
+        setMemories(finalMemories);
+        setNotes(finalNotes);
+        setFriends(finalFriends);
+        const firstPhoto = finalMemories.find((m) => m.mediaType !== 'video');
         if (firstPhoto) setStudioMemoryId(firstPhoto.id);
       } catch (err) {
         if (err instanceof DriveAuthError) {
@@ -162,45 +325,110 @@ export default function App() {
             setAuthNotice(err.message);
           }
         } else {
-          const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+          const detail = err instanceof Error && err.message ? ` (${err.message.slice(0, 140)})` : '';
           setDriveError(
             language === 'mr'
-              ? `Google Drive वरून आठवणी लोड करताना अडचण आली.${detail}`
+              ? `शेअर्ड अल्बम लोड करताना अडचण आली.${detail}`
               : language === 'hi'
-                ? `Google Drive से यादें लोड करने में समस्या आई।${detail}`
-                : `Could not load your memories from Google Drive.${detail}`
+                ? `शेयर्ड एल्बम लोड करने में समस्या आई।${detail}`
+                : `Could not load shared memories.${detail}`
           );
         }
       } finally {
         setLoadingDrive(false);
       }
     },
-    [handleSessionExpired, language]
+    [handleSessionExpired, isVerifiedAdmin, language, notify, sessionMode, user]
   );
 
   useEffect(() => {
+    let resolved = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!resolved) {
+        resolved = true;
+        setIsCheckingAuth(false);
+      }
+    }, 2500);
+
     const unsubscribe = initAuth(
       (signedInUser, accessToken) => {
+        resolved = true;
+        window.clearTimeout(fallbackTimer);
         setUser(signedInUser);
-        setToken(accessToken);
+        setToken(accessToken || null);
         setNeedsAuth(false);
         setIsCheckingAuth(false);
+
+        // Silently verify Admin role using persistent Firebase ID token (never forces re-login)
+        void (async () => {
+          const preferredMode = loadPreferredSessionMode();
+          let verifiedAdmin = false;
+          let checkedOnServer = false;
+          try {
+            const firebaseIdToken = await signedInUser.getIdToken().catch(() => '');
+            if (firebaseIdToken) {
+              const roleRes = await fetch('/api/auth/verify-role', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+                },
+                body: JSON.stringify({ firebaseIdToken }),
+              });
+              const ct = roleRes.headers.get('content-type') || '';
+              if (roleRes.ok && ct.includes('application/json')) {
+                const data = (await roleRes.json()) as { email?: unknown; isAdmin?: unknown };
+                if (typeof data.email === 'string' && data.email.trim()) {
+                  verifiedAdmin = data.isAdmin === true;
+                  checkedOnServer = true;
+                }
+              }
+            }
+          } catch {
+            checkedOnServer = false;
+          }
+          if (!checkedOnServer) {
+            verifiedAdmin = Boolean(
+              signedInUser.emailVerified &&
+                signedInUser.email?.toLowerCase() === 'sagardesaiappdeveloper@gmail.com'
+            );
+          }
+          const activeMode = verifiedAdmin && preferredMode === 'admin' ? 'admin' : 'member';
+          setIsVerifiedAdmin(verifiedAdmin);
+          setSessionMode(activeMode);
+          setViewRole(activeMode === 'admin' ? 'admin' : 'member');
+        })();
       },
       () => {
+        resolved = true;
+        window.clearTimeout(fallbackTimer);
         setUser(null);
         setToken(null);
         setNeedsAuth(true);
         setIsCheckingAuth(false);
       }
     );
-    return unsubscribe;
+    return () => {
+      resolved = true;
+      window.clearTimeout(fallbackTimer);
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
-    if (token && !needsAuth) {
-      void fetchDriveWorkspace(token);
+    if (user && !needsAuth) {
+      void fetchDriveWorkspace(token || '', user, isVerifiedAdmin && sessionMode === 'admin');
     }
-  }, [token, needsAuth]);
+  }, [token, user, needsAuth, isVerifiedAdmin, sessionMode]);
+
+  // Keep server-side birthday & event snapshot fresh for background Web Push reminders
+  useEffect(() => {
+    if (!user || needsAuth || (friends.length === 0 && events.length === 0)) return;
+    const timer = window.setTimeout(() => {
+      void syncBirthdaysToServer(friends, events);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [user, needsAuth, friends, events]);
 
   const handleGoogleLogin = async (intent: LoginIntent) => {
     setIsLoggingIn(true);
@@ -209,20 +437,40 @@ export default function App() {
     try {
       const result = await googleSignIn();
       let verifiedAdmin = false;
+      let checkedOnServer = false;
       try {
+        const firebaseIdToken = await result.user.getIdToken().catch(() => '');
         const roleRes = await fetch('/api/auth/verify-role', {
           method: 'POST',
-          headers: { Authorization: `Bearer ${result.accessToken}` },
+          headers: {
+            Authorization: `Bearer ${result.accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ firebaseIdToken }),
         });
-        if (roleRes.ok) {
-          const data = (await roleRes.json()) as { isAdmin?: unknown };
-          verifiedAdmin = data.isAdmin === true;
+        const contentType = roleRes.headers.get('content-type') || '';
+        if (roleRes.ok && contentType.includes('application/json')) {
+          const data = (await roleRes.json()) as { email?: unknown; isAdmin?: unknown };
+          if (typeof data.email === 'string' && data.email.trim().length > 0) {
+            verifiedAdmin = data.isAdmin === true;
+            checkedOnServer = true;
+          }
         }
       } catch {
-        verifiedAdmin = false;
+        checkedOnServer = false;
+      }
+
+      // Fallback on static Firebase Hosting or if OAuth token lacked email scope.
+      // Firestore Security Rules independently enforce email + email_verified on every write.
+      if (!checkedOnServer) {
+        verifiedAdmin = Boolean(
+          result.user.emailVerified &&
+            result.user.email?.toLowerCase() === 'sagardesaiappdeveloper@gmail.com'
+        );
       }
 
       if (intent === 'admin' && !verifiedAdmin) {
+        const signedInEmail = result.user.email || '';
         await logout();
         clearCachedToken();
         setUser(null);
@@ -231,17 +479,19 @@ export default function App() {
         setSessionMode('member');
         setViewRole('member');
         setNeedsAuth(true);
+        const emailNote = signedInEmail ? ` (${signedInEmail})` : '';
         setAuthNotice(
           language === 'mr'
-            ? 'हा ईमेल अ‍ॅडमिनसाठी अधिकृत नाही. कृपया अधिकृत अ‍ॅडमिन Google खात्याने किंवा सदस्य लॉगिनने प्रवेश करा.'
+            ? `हा ईमेल${emailNote} अ‍ॅडमिनसाठी अधिकृत नाही. कृपया sagardesaiappdeveloper@gmail.com या खात्याने किंवा सदस्य लॉगिनने प्रवेश करा.`
             : language === 'hi'
-              ? 'यह ईमेल एडमिन के लिए अधिकृत नहीं है। कृपया अधिकृत एडमिन Google खाते या सदस्य लॉगिन से प्रवेश करें।'
-              : 'This Google account is not authorized for Admin login. Please use an admin account or Member login.'
+              ? `यह ईमेल${emailNote} एडमिन के लिए अधिकृत नहीं है। कृपया sagardesaiappdeveloper@gmail.com या सदस्य लॉगिन से प्रवेश करें।`
+              : `This Google account${emailNote} is not authorized for Admin login. Please use sagardesaiappdeveloper@gmail.com or Member login.`
         );
         return;
       }
 
       const activeMode: LoginIntent = intent === 'admin' && verifiedAdmin ? 'admin' : 'member';
+      savePreferredSessionMode(activeMode);
       setIsVerifiedAdmin(verifiedAdmin);
       setSessionMode(activeMode);
       setViewRole(activeMode === 'admin' ? 'admin' : 'member');
@@ -268,6 +518,9 @@ export default function App() {
     setMemories([]);
     setNotes([]);
     setFriends([]);
+    setEvents([]);
+    setMembers([]);
+    setMyProfile(null);
     setStudioMemoryId('');
     setUser(null);
     setToken(null);
@@ -279,8 +532,12 @@ export default function App() {
 
   const handleEnsureFullMedia = useCallback(
     async (memory: MemoryItem): Promise<string | null> => {
-      if (!memory.driveFileId || !token) return memory.imageSrc || null;
+      if (!memory.driveFileId) return memory.imageSrc || null;
       if (memory.imageSrc.startsWith('blob:')) return memory.imageSrc;
+      const isOwner = Boolean(user?.uid && memory.ownerUid && memory.ownerUid === user.uid);
+      if (!isOwner || !token) {
+        return getSharedDriveImageUrl(memory.driveFileId);
+      }
       try {
         const blobUrl = await fetchDriveMediaBlobUrl(token, memory.driveFileId);
         setMemories((prev) =>
@@ -289,10 +546,10 @@ export default function App() {
         return blobUrl;
       } catch (err) {
         if (err instanceof DriveAuthError) handleSessionExpired();
-        return memory.imageSrc || null;
+        return getSharedDriveImageUrl(memory.driveFileId);
       }
     },
-    [token, handleSessionExpired]
+    [token, user?.uid, handleSessionExpired]
   );
 
   const isActiveAdmin = isVerifiedAdmin && sessionMode === 'admin';
@@ -331,30 +588,154 @@ export default function App() {
     [visibleMemories]
   );
 
+  const videoMemories = useMemo(
+    () => visibleMemories.filter((m) => m.mediaType === 'video'),
+    [visibleMemories]
+  );
+
+  const [galleryMediaTab, setGalleryMediaTab] = useState<'image' | 'video'>('image');
+
   const heroImageSrc = photoMemories[0]?.imageSrc || HERO_IMAGE;
+
+  const navigateToPage = useCallback((page: AppPage) => {
+    setActivePage(page);
+    if (page === 'gallery') setGalleryMediaTab('image');
+    if (page === 'videos') setGalleryMediaTab('video');
+    setSideMenuOpen(false);
+    backPressRef.current = { count: 0, lastAt: 0 };
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const uiGuardRef = useRef({
+    hasOpenModal: false,
+    sideMenuOpen: false,
+    activePage: 'home' as AppPage,
+    language: 'mr' as Language,
+    notify,
+  });
+  uiGuardRef.current = {
+    hasOpenModal: Boolean(
+      formOpen ||
+        lightboxId ||
+        slideshowOpen ||
+        eventFormOpen ||
+        previewEvent ||
+        guestListEvent ||
+        deleteTarget ||
+        deleteFriendTarget ||
+        deleteEventTarget
+    ),
+    sideMenuOpen,
+    activePage,
+    language,
+    notify,
+  };
+
+  // Require pressing Back button 3 times from Home page before exiting the app (mobile / PWA friendly)
+  useEffect(() => {
+    if (needsAuth || isCheckingAuth) return;
+    exitAllowedRef.current = false;
+    window.history.pushState({ mmGuard: true }, '');
+
+    const onPopState = () => {
+      if (exitAllowedRef.current) return;
+      const state = uiGuardRef.current;
+
+      // 1. Close open modals first
+      if (state.hasOpenModal) {
+        setFormOpen(false);
+        setEditingMemory(null);
+        setLightboxId(null);
+        setSlideshowOpen(false);
+        setEventFormOpen(false);
+        setEditingEvent(null);
+        setPreviewEvent(null);
+        setGuestListEvent(null);
+        setDeleteTarget(null);
+        setDeleteFriendTarget(null);
+        setDeleteEventTarget(null);
+        backPressRef.current = { count: 0, lastAt: 0 };
+        window.history.pushState({ mmGuard: true }, '');
+        return;
+      }
+
+      // 2. Close side menu drawer
+      if (state.sideMenuOpen) {
+        setSideMenuOpen(false);
+        backPressRef.current = { count: 0, lastAt: 0 };
+        window.history.pushState({ mmGuard: true }, '');
+        return;
+      }
+
+      // 3. Return from sub-page to Home
+      if (state.activePage !== 'home') {
+        setActivePage('home');
+        backPressRef.current = { count: 0, lastAt: 0 };
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.history.pushState({ mmGuard: true }, '');
+        return;
+      }
+
+      // 4. Require minimum 3 Back presses within 3.5 seconds to exit
+      const now = Date.now();
+      const prev = backPressRef.current;
+      const nextCount = now - prev.lastAt > 3500 ? 1 : prev.count + 1;
+      backPressRef.current = { count: nextCount, lastAt: now };
+
+      if (nextCount < 3) {
+        const left = 3 - nextCount;
+        state.notify(
+          state.language === 'mr'
+            ? `अ‍ॅपमधून बाहेर पडण्यासाठी अजून ${left} वेळा Back दाबा.`
+            : state.language === 'hi'
+              ? `ऐप से बाहर निकलने के लिए ${left} बार और Back दबाएं।`
+              : `Press Back ${left} more time${left > 1 ? 's' : ''} to exit.`
+        );
+        window.history.pushState({ mmGuard: true }, '');
+      } else {
+        exitAllowedRef.current = true;
+        window.history.back();
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [needsAuth, isCheckingAuth]);
 
   const handleUploadBatch = async (
     payloads: UploadQueuePayload[],
     onProgress: (completed: number, total: number, currentTitle: string) => void
   ) => {
-    if (!token) {
-      handleSessionExpired();
-      return;
+    let activeToken = token;
+    if (!activeToken) {
+      try {
+        activeToken = await ensureDriveAccessToken();
+        setToken(activeToken);
+      } catch {
+        notify('फोटो Google Drive वर अपलोड करण्यासाठी एकदा परवानगी द्या.');
+        return;
+      }
     }
     const uploaded: MemoryItem[] = [];
     for (let i = 0; i < payloads.length; i++) {
       const p = payloads[i];
       onProgress(i, payloads.length, p.memory.title[language]);
       try {
+        const approvalStatus = isActiveAdmin || !requireApproval ? 'approved' : 'pending';
         const memToSave: MemoryItem = {
           ...p.memory,
-          approvalStatus: requireApproval ? 'pending' : 'approved',
+          approvalStatus,
         };
-        const saved = await uploadMemoryToDrive(token, memToSave, p.blob, p.fileName, p.mimeType);
-        uploaded.push(saved);
+        const saved = await uploadMemoryToDrive(activeToken, memToSave, p.blob, p.fileName, p.mimeType);
+        const sharedSaved = await createSharedMemory(saved, isActiveAdmin);
+        uploaded.push(sharedSaved);
       } catch (err) {
         if (err instanceof DriveAuthError) {
-          handleSessionExpired();
+          clearCachedToken();
+          setToken(null);
+          notify('Google Drive परवानगी पुन्हा द्या आणि परत प्रयत्न करा.');
           return;
         }
         throw err;
@@ -369,24 +750,24 @@ export default function App() {
       setFormOpen(false);
       setEditingMemory(null);
       notify(
-        requireApproval
+        !isActiveAdmin && requireApproval
           ? t.approval.submittedToast
           : language === 'mr'
-            ? `${uploaded.length} आठवणी Google Drive वर सेव्ह झाल्या!`
+            ? `${uploaded.length} आठवणी शेअर्ड अल्बममध्ये सेव्ह झाल्या!`
             : language === 'hi'
-              ? `${uploaded.length} यादें Google Drive पर सेव हुईं!`
-              : `${uploaded.length} memories uploaded to Google Drive.`
+              ? `${uploaded.length} यादें शेयर्ड एल्बम में सेव हुईं!`
+              : `${uploaded.length} memories saved to the shared album.`
       );
     }
   };
 
   const handleUpdateMetadata = async (updated: MemoryItem) => {
-    if (!token) {
-      handleSessionExpired();
-      return;
-    }
+    if (!user) return;
     try {
-      await updateDriveMemoryMetadata(token, updated);
+      await updateSharedMemory(updated, isActiveAdmin);
+      if (token && updated.ownerUid === user.uid) {
+        await updateDriveMemoryMetadata(token, updated).catch(() => undefined);
+      }
       setMemories((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
       setFormOpen(false);
       setEditingMemory(null);
@@ -397,44 +778,155 @@ export default function App() {
   };
 
   const handleToggleFavorite = async (id: string) => {
-    if (!token) return;
+    if (!user) return;
     const target = memories.find((m) => m.id === id);
     if (!target) return;
     const updated = { ...target, isFavorite: !target.isFavorite };
     setMemories((prev) => prev.map((m) => (m.id === id ? updated : m)));
-    try {
-      await updateDriveMemoryMetadata(token, updated);
-    } catch (err) {
-      if (err instanceof DriveAuthError) handleSessionExpired();
+    if (isActiveAdmin || target.ownerUid === user.uid) {
+      try {
+        await updateSharedMemory(updated, isActiveAdmin);
+      } catch (err) {
+        if (err instanceof DriveAuthError) handleSessionExpired();
+      }
     }
   };
 
   const handleRotateMemory = async (memory: MemoryItem) => {
-    if (!token || !isActiveAdmin) return;
+    if (!user || !isActiveAdmin) return;
     const nextRotation = (((memory.rotation ?? 0) + 90) % 360);
     const updated: MemoryItem = { ...memory, rotation: nextRotation };
     setMemories((prev) => prev.map((m) => (m.id === memory.id ? updated : m)));
     try {
-      await updateDriveMemoryMetadata(token, updated);
+      await updateSharedMemory(updated, true);
+      if (token && memory.ownerUid === user.uid) {
+        await updateDriveMemoryMetadata(token, updated).catch(() => undefined);
+      }
       notify(
         language === 'mr'
-          ? `सरळ केले (${nextRotation}°) आणि Google Drive वर सेव्ह झाले!`
+          ? `सरळ केले (${nextRotation}°) आणि शेअर्ड अल्बममध्ये सेव्ह झाले!`
           : language === 'hi'
-            ? `सीधा किया (${nextRotation}°) और Google Drive पर सेव हुआ!`
-            : `Rotated to ${nextRotation}° and saved to Google Drive.`
+            ? `सीधा किया (${nextRotation}°) और शेयर्ड एल्बम में सेव हुआ!`
+            : `Rotated to ${nextRotation}° and saved.`
       );
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
     }
   };
 
+  const handleToggleAutoStraighten = useCallback(() => {
+    setAutoStraighten((prev) => {
+      const next = !prev;
+      saveAutoOrientEnabled(next);
+      notify(
+        language === 'mr'
+          ? next
+            ? 'आडवे फोटो आपोआप सरळ दिसण्याचे सेटिंग चालू केले!'
+            : 'आडवे फोटो आपोआप सरळ करण्याचे सेटिंग बंद केले.'
+          : language === 'hi'
+            ? next
+              ? 'टेढ़े फोटो अपने आप सीधे करने की सेटिंग चालू की!'
+              : 'टेढ़े फोटो अपने आप सीधे करने की सेटिंग बंद की।'
+            : next
+              ? 'Auto-straighten sideways photos turned ON.'
+              : 'Auto-straighten sideways photos turned OFF.'
+      );
+      return next;
+    });
+  }, [language, notify]);
+
+  const handleAutoStraightenPhotos = useCallback(
+    async (forceAll = false) => {
+      if (!isActiveAdmin || !token || autoOrientRunningRef.current) return;
+      const photoList = memories.filter((m) => m.mediaType !== 'video');
+      if (photoList.length === 0) return;
+
+      const checked = forceAll ? new Set<string>() : getCheckedOrientIds();
+      if (forceAll) clearCheckedOrientIds();
+      const targets = photoList.filter((m) => !checked.has(m.id));
+      if (targets.length === 0) {
+        if (forceAll) {
+          notify(
+            language === 'mr'
+              ? 'सर्व फोटो आधीच तपासले आहेत.'
+              : 'All photos have already been checked.'
+          );
+        }
+        return;
+      }
+
+      autoOrientRunningRef.current = true;
+      setAutoOrientProgress({ done: 0, total: targets.length });
+      let fixedCount = 0;
+      const checkedNow: string[] = [];
+
+      try {
+        for (let i = 0; i < targets.length; i++) {
+          const mem = targets[i];
+          setAutoOrientProgress({ done: i + 1, total: targets.length });
+          const isOwner = Boolean(user?.uid && mem.ownerUid && mem.ownerUid === user.uid);
+          const detected = await detectMemoryRotation(mem, token, isOwner);
+          if (detected === null) continue;
+          checkedNow.push(mem.id);
+          if (detected !== (mem.rotation ?? 0)) {
+            const nextRotation = detected;
+            const updated: MemoryItem = { ...mem, rotation: nextRotation };
+            setMemories((prev) => prev.map((m) => (m.id === mem.id ? updated : m)));
+            try {
+              await updateSharedMemory(updated, true);
+              if (isOwner) {
+                await updateDriveMemoryMetadata(token, updated).catch(() => undefined);
+              }
+              fixedCount += 1;
+            } catch {
+              // Keep going for remaining photos
+            }
+          }
+        }
+        if (checkedNow.length > 0) markOrientChecked(checkedNow);
+        if (fixedCount > 0 || forceAll) {
+          notify(
+            fixedCount > 0
+              ? language === 'mr'
+                ? `${fixedCount} आडवे फोटो आपोआप सरळ करून सेव्ह केले!`
+                : language === 'hi'
+                  ? `${fixedCount} टेढ़े फोटो अपने आप सीधे करके सेव किए!`
+                  : `Automatically straightened and saved ${fixedCount} photo(s).`
+              : language === 'mr'
+                ? 'सर्व फोटो आधीच सरळ आहेत!'
+                : language === 'hi'
+                  ? 'सभी फोटो पहले से सीधे हैं!'
+                  : 'All photos are already upright.'
+          );
+        }
+      } finally {
+        autoOrientRunningRef.current = false;
+        setAutoOrientProgress(null);
+      }
+    },
+    [isActiveAdmin, language, memories, notify, token, user?.uid]
+  );
+
+  // Gently scan unchecked photos in the background when Admin opens the gallery with auto-straighten ON
+  useEffect(() => {
+    if (!autoStraighten || !isActiveAdmin || !token || loadingDrive || memories.length === 0) return;
+    const checked = getCheckedOrientIds();
+    const hasUnchecked = memories.some((m) => m.mediaType !== 'video' && !checked.has(m.id));
+    if (!hasUnchecked || autoOrientRunningRef.current) return;
+    const timer = window.setTimeout(() => {
+      void handleAutoStraightenPhotos(false);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [autoStraighten, handleAutoStraightenPhotos, isActiveAdmin, loadingDrive, memories, token]);
+
   const handleConfirmDelete = async () => {
-    if (!deleteTarget || !token || !isActiveAdmin) return;
+    if (!deleteTarget || !user || !isActiveAdmin) return;
     const target = deleteTarget;
     setDeleteTarget(null);
     try {
-      if (target.driveFileId) {
-        await deleteDriveMemory(token, target.driveFileId);
+      await deleteSharedMemory(target.id);
+      if (token && target.driveFileId && target.ownerUid === user.uid) {
+        await deleteDriveMemory(token, target.driveFileId).catch(() => undefined);
       }
       const remaining = memories.filter((m) => m.id !== target.id);
       setMemories(remaining);
@@ -443,10 +935,10 @@ export default function App() {
       if (lightboxId === target.id) setLightboxId(null);
       notify(
         language === 'mr'
-          ? 'आठवण Google Drive वरून हटवली गेली.'
+          ? 'आठवण शेअर्ड अल्बममधून हटवली गेली.'
           : language === 'hi'
-            ? 'याद Google Drive से हटा दी गई।'
-            : 'Deleted from Google Drive.'
+            ? 'याद शेयर्ड एल्बम से हटा दी गई।'
+            : 'Deleted from the shared album.'
       );
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
@@ -458,78 +950,73 @@ export default function App() {
     adjustments: PhotoAdjustments,
     frame: FrameStyle
   ) => {
-    if (!token) return;
+    if (!user) return;
     const target = memories.find((m) => m.id === id);
     if (!target) return;
     const updated = { ...target, adjustments, frame };
     setMemories((prev) => prev.map((m) => (m.id === id ? updated : m)));
-    try {
-      await updateDriveMemoryMetadata(token, updated);
-    } catch (err) {
-      if (err instanceof DriveAuthError) handleSessionExpired();
+    if (isActiveAdmin || target.ownerUid === user.uid) {
+      try {
+        await updateSharedMemory(updated, isActiveAdmin);
+      } catch (err) {
+        if (err instanceof DriveAuthError) handleSessionExpired();
+      }
     }
   };
 
   const handleAddNote = async (author: string, batch: string, message: string) => {
-    if (!token) return;
+    if (!user) return;
     const cleanAuthor = sanitizePlainText(author, 80);
     const cleanBatch = sanitizePlainText(batch, 40) || 'Friends';
     const cleanMsg = sanitizePlainText(message, 800);
     if (!cleanAuthor || !cleanMsg) return;
-    const note: FriendshipNote = {
+    const draftNote: FriendshipNote = {
       id: `note-${Date.now()}`,
       author: cleanAuthor,
       batch: cleanBatch,
       message: { mr: cleanMsg, hi: cleanMsg, en: cleanMsg },
       createdAt: Date.now(),
       isCustom: true,
-      approvalStatus: requireApproval ? 'pending' : 'approved',
+      approvalStatus: isActiveAdmin || !requireApproval ? 'approved' : 'pending',
     };
-    const nextNotes = [note, ...notes];
-    setNotes(nextNotes);
     try {
-      await saveDriveNotes(token, nextNotes);
-      notify(requireApproval ? t.approval.submittedToast : t.notes.noteAddedToast);
+      const saved = await createSharedNote(draftNote, isActiveAdmin);
+      setNotes((prev) => [saved, ...prev]);
+      notify(!isActiveAdmin && requireApproval ? t.approval.submittedToast : t.notes.noteAddedToast);
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
     }
   };
 
   const handleDeleteNote = async (id: string) => {
-    if (!token || !isActiveAdmin) return;
-    const nextNotes = notes.filter((n) => n.id !== id);
-    setNotes(nextNotes);
+    if (!user || !isActiveAdmin) return;
+    setNotes((prev) => prev.filter((n) => n.id !== id));
     try {
-      await saveDriveNotes(token, nextNotes);
+      await deleteSharedNote(id);
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
     }
   };
 
   const handleAddFriendsBatch = async (incoming: FriendContact[]) => {
-    if (!token) {
-      handleSessionExpired();
-      return;
-    }
-    const status = requireApproval ? 'pending' : 'approved';
+    if (!user) return;
+    const status = isActiveAdmin || !requireApproval ? 'approved' : 'pending';
     const cleanIncoming = sanitizeImportedFriends(
       incoming.map((f) => ({
         ...f,
-        addedBy: user?.email || undefined,
         approvalStatus: status,
       }))
     );
     if (cleanIncoming.length === 0) return;
-    const nextFriends = sanitizeImportedFriends([...cleanIncoming, ...friends]);
-    setFriends(nextFriends);
     try {
-      await saveDriveFriends(token, nextFriends);
+      const created = await createSharedFriendsBatch(cleanIncoming, isActiveAdmin);
+      setFriends((prev) => [...created, ...prev]);
       notify(
-        requireApproval
+        !isActiveAdmin && requireApproval
           ? t.approval.submittedToast
-          : cleanIncoming.length === 1
+          : created.length === 1
             ? t.friends.addedToast
-            : t.friends.importedToast(cleanIncoming.length)
+            : t.friends.importedToast(created.length)
       );
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
@@ -537,13 +1024,13 @@ export default function App() {
   };
 
   const handleSetMemoryApproval = async (id: string, status: 'approved' | 'rejected') => {
-    if (!token || !isActiveAdmin) return;
+    if (!user || !isActiveAdmin) return;
     const target = memories.find((m) => m.id === id);
     if (!target) return;
     const updated: MemoryItem = { ...target, approvalStatus: status };
     setMemories((prev) => prev.map((m) => (m.id === id ? updated : m)));
     try {
-      await updateDriveMemoryMetadata(token, updated);
+      await updateSharedMemory(updated, true);
       notify(status === 'approved' ? t.approval.approvedToast : t.approval.rejectedToast);
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
@@ -551,11 +1038,10 @@ export default function App() {
   };
 
   const handleSetNoteApproval = async (id: string, status: 'approved' | 'rejected') => {
-    if (!token || !isActiveAdmin) return;
-    const nextNotes = notes.map((n) => (n.id === id ? { ...n, approvalStatus: status } : n));
-    setNotes(nextNotes);
+    if (!user || !isActiveAdmin) return;
+    setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, approvalStatus: status } : n)));
     try {
-      await saveDriveNotes(token, nextNotes);
+      await updateSharedNoteApproval(id, status);
       notify(status === 'approved' ? t.approval.approvedToast : t.approval.rejectedToast);
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
@@ -563,11 +1049,13 @@ export default function App() {
   };
 
   const handleSetFriendApproval = async (id: string, status: 'approved' | 'rejected') => {
-    if (!token || !isActiveAdmin) return;
-    const nextFriends = friends.map((f) => (f.id === id ? { ...f, approvalStatus: status } : f));
-    setFriends(nextFriends);
+    if (!user || !isActiveAdmin) return;
+    const target = friends.find((f) => f.id === id);
+    if (!target) return;
+    const updated = { ...target, approvalStatus: status };
+    setFriends((prev) => prev.map((f) => (f.id === id ? updated : f)));
     try {
-      await saveDriveFriends(token, nextFriends);
+      await updateSharedFriend(updated);
       notify(status === 'approved' ? t.approval.approvedToast : t.approval.rejectedToast);
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
@@ -575,27 +1063,25 @@ export default function App() {
   };
 
   const handleApproveAllPending = async () => {
-    if (!token || !isActiveAdmin) return;
+    if (!user || !isActiveAdmin) return;
     const pendingMems = memories.filter((m) => m.approvalStatus === 'pending');
-    const nextFriends = friends.map((f) =>
-      f.approvalStatus === 'pending' ? { ...f, approvalStatus: 'approved' as const } : f
+    const pendingNotes = notes.filter((n) => n.approvalStatus === 'pending');
+    const pendingFriends = friends.filter((f) => f.approvalStatus === 'pending');
+
+    setFriends((prev) =>
+      prev.map((f) => (f.approvalStatus === 'pending' ? { ...f, approvalStatus: 'approved' as const } : f))
     );
-    const nextNotes = notes.map((n) =>
-      n.approvalStatus === 'pending' ? { ...n, approvalStatus: 'approved' as const } : n
+    setNotes((prev) =>
+      prev.map((n) => (n.approvalStatus === 'pending' ? { ...n, approvalStatus: 'approved' as const } : n))
     );
-    const nextMemories = memories.map((m) =>
-      m.approvalStatus === 'pending' ? { ...m, approvalStatus: 'approved' as const } : m
+    setMemories((prev) =>
+      prev.map((m) => (m.approvalStatus === 'pending' ? { ...m, approvalStatus: 'approved' as const } : m))
     );
-    setFriends(nextFriends);
-    setNotes(nextNotes);
-    setMemories(nextMemories);
     try {
       await Promise.all([
-        saveDriveFriends(token, nextFriends),
-        saveDriveNotes(token, nextNotes),
-        ...pendingMems.map((m) =>
-          updateDriveMemoryMetadata(token, { ...m, approvalStatus: 'approved' })
-        ),
+        ...pendingMems.map((m) => updateSharedMemory({ ...m, approvalStatus: 'approved' }, true)),
+        ...pendingNotes.map((n) => updateSharedNoteApproval(n.id, 'approved')),
+        ...pendingFriends.map((f) => updateSharedFriend({ ...f, approvalStatus: 'approved' })),
       ]);
       notify(t.approval.allApprovedToast);
     } catch (err) {
@@ -604,15 +1090,10 @@ export default function App() {
   };
 
   const handleUpdateFriend = async (updated: FriendContact) => {
-    if (!token) {
-      handleSessionExpired();
-      return;
-    }
-    if (!isActiveAdmin) return;
-    const nextFriends = friends.map((f) => (f.id === updated.id ? updated : f));
-    setFriends(nextFriends);
+    if (!user || !isActiveAdmin) return;
+    setFriends((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
     try {
-      await saveDriveFriends(token, nextFriends);
+      await updateSharedFriend(updated);
       notify(t.friends.updatedToast);
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
@@ -620,17 +1101,175 @@ export default function App() {
   };
 
   const handleConfirmDeleteFriend = async () => {
-    if (!deleteFriendTarget || !token || !isActiveAdmin) return;
+    if (!deleteFriendTarget || !user || !isActiveAdmin) return;
     const targetId = deleteFriendTarget.id;
     setDeleteFriendTarget(null);
-    const nextFriends = friends.filter((f) => f.id !== targetId);
-    setFriends(nextFriends);
+    setFriends((prev) => prev.filter((f) => f.id !== targetId));
     try {
-      await saveDriveFriends(token, nextFriends);
+      await deleteSharedFriend(targetId);
       notify(t.friends.deletedToast);
     } catch (err) {
       if (err instanceof DriveAuthError) handleSessionExpired();
     }
+  };
+
+  const handleUpdateMyPhonePrivacy = async (friendId: string, visibility: PhoneVisibility) => {
+    setFriends((prev) =>
+      prev.map((f) =>
+        f.id === friendId
+          ? { ...f, phoneVisibility: visibility, hideMyPhone: visibility !== 'all' }
+          : f
+      )
+    );
+    try {
+      await updateMyFriendPhonePrivacy(friendId, visibility);
+      notify('तुमच्या मोबाईल नंबरची गोपनीयता अपडेट झाली!');
+    } catch {
+      notify('गोपनीयता बदलताना अडचण आली.');
+    }
+  };
+
+  const handleSaveEvent = async (
+    draft: Omit<
+      FamilyEvent,
+      'id' | 'ownerUid' | 'createdAt' | 'updatedAt' | 'approvalStatus' | 'rejectionReason' | 'guestCount'
+    >,
+    photoFile: File | null,
+    existingId?: string
+  ) => {
+    if (!user) return;
+    let photoDriveFileId = draft.photoDriveFileId;
+    let photoUrl = draft.photoUrl;
+
+    if (photoFile) {
+      let activeToken = token;
+      if (!activeToken) {
+        try {
+          activeToken = await ensureDriveAccessToken();
+          setToken(activeToken);
+        } catch {
+          notify('फोटो Google Drive वर अपलोड करण्यासाठी परवानगी मिळाली नाही; कार्यक्रम फोटोशिवाय सेव्ह करत आहोत.');
+        }
+      }
+      if (activeToken) {
+        try {
+          const tempMem: MemoryItem = {
+            id: `evphoto-${Date.now()}`,
+            title: { mr: draft.hostName, hi: draft.hostName, en: draft.hostName },
+            story: { mr: '', hi: '', en: '' },
+            year: draft.eventDate.slice(0, 4) || String(new Date().getFullYear()),
+            location: { mr: draft.venue, hi: draft.venue, en: draft.venue },
+            category: 'festivals',
+            friends: [],
+            imageSrc: '',
+            isFavorite: false,
+            frame: 'none',
+            adjustments: DEFAULT_ADJUSTMENTS,
+            createdAt: Date.now(),
+            approvalStatus: isActiveAdmin ? 'approved' : 'pending',
+          };
+          const uploaded = await uploadMemoryToDrive(activeToken, tempMem, photoFile, photoFile.name, photoFile.type);
+          photoDriveFileId = uploaded.driveFileId;
+          photoUrl = uploaded.driveFileId ? getSharedDriveImageUrl(uploaded.driveFileId) : undefined;
+        } catch {
+          notify('फोटो Google Drive वर अपलोड झाला नाही, पण कार्यक्रम सेव्ह करत आहोत.');
+        }
+      }
+    }
+
+    if (existingId) {
+      const existing = events.find((e) => e.id === existingId);
+      if (!existing) return;
+      const updated = await updateSharedEvent(
+        {
+          ...existing,
+          ...draft,
+          photoDriveFileId,
+          photoUrl,
+        },
+        isActiveAdmin
+      );
+      setEvents((prev) => prev.map((e) => (e.id === existingId ? updated : e)));
+      notify(isActiveAdmin ? 'कार्यक्रम अपडेट झाला!' : 'बदल सेव्ह झाले व पुन्हा मंजुरीसाठी पाठवले गेले.');
+      return;
+    }
+
+    const created = await createSharedEvent(
+      {
+        ...draft,
+        photoDriveFileId,
+        photoUrl,
+      },
+      isActiveAdmin
+    );
+    setEvents((prev) => [created, ...prev]);
+    notify(
+      isActiveAdmin
+        ? 'कार्यक्रम प्रकाशित झाला आणि सर्व सदस्यांना दिसत आहे!'
+        : 'कार्यक्रम मंजुरीसाठी (Pending) पाठवला गेला! ॲडमिन मंजुरीनंतर सर्वांना दिसेल.'
+    );
+  };
+
+  const handleSaveCardEdits = async (updated: FamilyEvent) => {
+    const saved = await updateSharedEvent(updated, isActiveAdmin);
+    setEvents((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
+    setPreviewEvent(saved);
+  };
+
+  const handleApproveEvent = async (ev: FamilyEvent) => {
+    if (!isActiveAdmin) return;
+    const saved = await updateSharedEvent(
+      { ...ev, approvalStatus: 'approved', rejectionReason: '' },
+      true
+    );
+    setEvents((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
+    notify('कार्यक्रम मंजूर केला गेला! आता तो कॅलेंडर आणि WhatsApp शेअरसाठी खुला आहे.');
+  };
+
+  const handleRejectEvent = async (ev: FamilyEvent, reason: string) => {
+    if (!isActiveAdmin) return;
+    const saved = await updateSharedEvent(
+      { ...ev, approvalStatus: 'rejected', rejectionReason: reason },
+      true
+    );
+    setEvents((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
+    notify('कार्यक्रम नाकारला गेला व कारण सदस्याला कळवले जाईल.');
+  };
+
+  const handleConfirmDeleteEvent = async () => {
+    if (!deleteEventTarget) return;
+    const targetId = deleteEventTarget.id;
+    setDeleteEventTarget(null);
+    setEvents((prev) => prev.filter((e) => e.id !== targetId));
+    try {
+      await deleteSharedEvent(targetId);
+      notify('कार्यक्रम हटवला गेला.');
+    } catch {
+      notify('कार्यक्रम हटवताना अडचण आली.');
+    }
+  };
+
+  const handleToggleBlockMember = async (member: MemberProfile) => {
+    if (!isActiveAdmin) return;
+    const nextBlocked = !member.isBlocked;
+    const nextCanPost = nextBlocked ? false : true;
+    setMembers((prev) =>
+      prev.map((m) =>
+        m.uid === member.uid ? { ...m, isBlocked: nextBlocked, canPost: nextCanPost } : m
+      )
+    );
+    await updateMemberAccess(member.uid, { isBlocked: nextBlocked, canPost: nextCanPost });
+    notify(nextBlocked ? `${member.displayName} यांना ब्लॉक केले.` : `${member.displayName} यांना अनब्लॉक केले.`);
+  };
+
+  const handleToggleCanPostMember = async (member: MemberProfile) => {
+    if (!isActiveAdmin) return;
+    const nextCanPost = !member.canPost;
+    setMembers((prev) =>
+      prev.map((m) => (m.uid === member.uid ? { ...m, canPost: nextCanPost } : m))
+    );
+    await updateMemberAccess(member.uid, { isBlocked: member.isBlocked, canPost: nextCanPost });
+    notify(nextCanPost ? 'पोस्ट करण्याची परवानगी सुरू केली.' : 'पोस्ट करण्याची परवानगी बंद केली.');
   };
 
   const handleOpenInStudio = async (memory: MemoryItem) => {
@@ -640,7 +1279,7 @@ export default function App() {
   };
 
   const handlePlayFromMemory = (memory: MemoryItem) => {
-    const idx = visibleMemories.findIndex((m) => m.id === memory.id);
+    const idx = photoMemories.findIndex((m) => m.id === memory.id);
     setSlideshowStartIndex(Math.max(0, idx));
     setSlideshowOpen(true);
   };
@@ -688,6 +1327,19 @@ export default function App() {
     reader.readAsText(file);
   };
 
+  const upcomingBirthdayCount = useMemo(
+    () => getUpcomingBirthdays(friends, 14).length,
+    [friends]
+  );
+  const totalPendingCount = useMemo(
+    () =>
+      memories.filter((m) => m.approvalStatus === 'pending').length +
+      notes.filter((n) => n.approvalStatus === 'pending').length +
+      friends.filter((f) => f.approvalStatus === 'pending').length +
+      events.filter((e) => e.approvalStatus === 'pending').length,
+    [events, friends, memories, notes]
+  );
+
   // Auth Loading Gate
   if (isCheckingAuth) {
     return (
@@ -712,8 +1364,18 @@ export default function App() {
     );
   }
 
-  const lightboxIndex = lightboxId ? visibleMemories.findIndex((m) => m.id === lightboxId) : -1;
-  const activeLightbox = lightboxIndex >= 0 ? visibleMemories[lightboxIndex] : null;
+  const rawLightboxItem = lightboxId ? visibleMemories.find((m) => m.id === lightboxId) ?? null : null;
+  const lightboxList = rawLightboxItem?.mediaType === 'video' ? videoMemories : photoMemories;
+  const lightboxIndex = rawLightboxItem ? lightboxList.findIndex((m) => m.id === rawLightboxItem.id) : -1;
+  const activeLightbox = lightboxIndex >= 0 ? lightboxList[lightboxIndex] : null;
+  const prevLightbox =
+    lightboxIndex >= 0 && lightboxList.length > 1
+      ? lightboxList[(lightboxIndex - 1 + lightboxList.length) % lightboxList.length]
+      : null;
+  const nextLightbox =
+    lightboxIndex >= 0 && lightboxList.length > 1
+      ? lightboxList[(lightboxIndex + 1) % lightboxList.length]
+      : null;
 
   const deleteDriveNote =
     language === 'mr'
@@ -724,35 +1386,87 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#110920] text-[#FAF5E9]">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 border-b border-[#E5B84B]/20 bg-[#110920]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-5 md:px-8">
-          <a
-            href="#top"
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5B84B]"
-          >
-            <BrandLogo size={32} />
-            <span className="font-display text-xl font-semibold tracking-tight text-[#F7E19C]">
-              Magic Moment
-            </span>
-          </a>
+      {/* Strict 3-Zone Top Bar with Prominent Side Menu Button */}
+      <header className="sticky top-0 z-40 border-b border-[#E5B84B]/20 bg-[#110920]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 md:px-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSideMenuOpen(true)}
+              aria-label="मेन्यू उघडा"
+              className="flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/35 bg-[#1A0F30] px-3 py-2 text-xs font-semibold text-[#F7E19C] hover:bg-[#2B1A4D] cursor-pointer shrink-0"
+            >
+              <Menu className="h-4 w-4 text-[#F2CF73]" />
+              <span>{language === 'mr' ? 'मेन्यू' : language === 'hi' ? 'मेन्यू' : 'Menu'}</span>
+            </button>
 
-          <nav className="hidden items-center gap-6 text-sm font-medium text-[#C7BBD6] md:flex">
-            <a href="#gallery" className="transition-colors hover:text-[#F2CF73] whitespace-nowrap shrink-0">
-              {t.navGallery}
-            </a>
-            <a href="#studio" className="transition-colors hover:text-[#F2CF73] whitespace-nowrap shrink-0">
-              {t.navRefresh}
-            </a>
-            <a href="#slideshow" className="transition-colors hover:text-[#F2CF73] whitespace-nowrap shrink-0">
-              {t.navSlideshow}
-            </a>
-            <a href="#friends" className="transition-colors hover:text-[#F2CF73] whitespace-nowrap shrink-0">
+            <button
+              type="button"
+              onClick={() => navigateToPage('home')}
+              className="flex items-center gap-2 min-w-0 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5B84B]"
+            >
+              <BrandLogo size={28} />
+              <div className="flex flex-col items-start leading-tight sm:flex-row sm:items-center sm:gap-2">
+                <span className="font-display text-base font-semibold tracking-tight text-[#F7E19C] sm:text-xl">
+                  Magic Moment
+                </span>
+                <CreatorBadge size="xs" />
+              </div>
+            </button>
+          </div>
+
+          <nav className="hidden items-center gap-5 text-sm font-medium text-[#C7BBD6] lg:flex">
+            <button
+              type="button"
+              onClick={() => navigateToPage('events')}
+              className={`transition-colors hover:text-[#F2CF73] whitespace-nowrap cursor-pointer ${activePage === 'events' ? 'text-[#F2CF73]' : ''}`}
+            >
+              कार्यक्रम
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToPage('calendar')}
+              className={`transition-colors hover:text-[#F2CF73] whitespace-nowrap cursor-pointer ${activePage === 'calendar' ? 'text-[#F2CF73]' : ''}`}
+            >
+              कॅलेंडर
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToPage('gallery')}
+              className={`transition-colors hover:text-[#F2CF73] whitespace-nowrap cursor-pointer ${activePage === 'gallery' ? 'text-[#F2CF73]' : ''}`}
+            >
+              {t.mediaPhotos}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToPage('videos')}
+              className={`transition-colors hover:text-[#F2CF73] whitespace-nowrap cursor-pointer ${activePage === 'videos' ? 'text-[#F2CF73]' : ''}`}
+            >
+              {t.mediaVideos}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToPage('friends')}
+              className={`transition-colors hover:text-[#F2CF73] whitespace-nowrap cursor-pointer ${activePage === 'friends' ? 'text-[#F2CF73]' : ''}`}
+            >
               {t.navFriends}
-            </a>
-            <a href="#notes" className="transition-colors hover:text-[#F2CF73] whitespace-nowrap shrink-0">
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToPage('notes')}
+              className={`transition-colors hover:text-[#F2CF73] whitespace-nowrap cursor-pointer ${activePage === 'notes' ? 'text-[#F2CF73]' : ''}`}
+            >
               {t.navNotes}
-            </a>
+            </button>
+            {isActiveAdmin && (
+              <button
+                type="button"
+                onClick={() => navigateToPage('admin')}
+                className={`text-[#F2CF73] transition-colors hover:text-[#F7E19C] whitespace-nowrap cursor-pointer ${activePage === 'admin' ? 'underline underline-offset-4' : ''}`}
+              >
+                अ‍ॅडमिन
+              </button>
+            )}
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -762,47 +1476,68 @@ export default function App() {
                 setEditingMemory(null);
                 setFormOpen(true);
               }}
-              className="gold-button flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              className="gold-button flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              {t.addMemoryBtn}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              aria-label="Toggle menu"
-              className="rounded-lg border border-[#E5B84B]/25 p-2 text-[#F2CF73] md:hidden cursor-pointer"
-            >
-              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              <span className="hidden sm:inline">{t.addMemoryBtn}</span>
+              <span className="sm:hidden">जोडा</span>
             </button>
           </div>
         </div>
-
-        {mobileMenuOpen && (
-          <nav className="border-t border-[#E5B84B]/15 bg-[#160C2A] px-5 py-3 md:hidden">
-            <div className="flex flex-col gap-2 text-sm font-medium text-[#C7BBD6]">
-              <a href="#gallery" onClick={() => setMobileMenuOpen(false)} className="py-1.5 hover:text-[#F2CF73]">
-                {t.navGallery}
-              </a>
-              <a href="#studio" onClick={() => setMobileMenuOpen(false)} className="py-1.5 hover:text-[#F2CF73]">
-                {t.navRefresh}
-              </a>
-              <a href="#slideshow" onClick={() => setMobileMenuOpen(false)} className="py-1.5 hover:text-[#F2CF73]">
-                {t.navSlideshow}
-              </a>
-              <a href="#friends" onClick={() => setMobileMenuOpen(false)} className="py-1.5 hover:text-[#F2CF73]">
-                {t.navFriends}
-              </a>
-              <a href="#notes" onClick={() => setMobileMenuOpen(false)} className="py-1.5 hover:text-[#F2CF73]">
-                {t.navNotes}
-              </a>
-            </div>
-          </nav>
-        )}
       </header>
 
+      <SideMenuDrawer
+        open={sideMenuOpen}
+        activePage={activePage}
+        language={language}
+        isAdmin={isActiveAdmin}
+        userName={user?.displayName || ''}
+        userEmail={user?.email || ''}
+        upcomingBirthdayCount={upcomingBirthdayCount}
+        pendingCount={totalPendingCount}
+        photoCount={photoMemories.length}
+        videoCount={videoMemories.length}
+        hasPhotos={photoMemories.length > 0}
+        hasMemories={photoMemories.length > 0}
+        onClose={() => setSideMenuOpen(false)}
+        onNavigate={navigateToPage}
+        onAddMemory={() => {
+          setEditingMemory(null);
+          setFormOpen(true);
+        }}
+        onAddEvent={() => {
+          setEditingEvent(null);
+          setEventFormOpen(true);
+        }}
+        onChangeLanguage={setLanguage}
+        onLogout={() => void handleLogout()}
+      />
+
       <main id="top">
+        {activePage !== 'home' && (
+          <div className="border-b border-[#E5B84B]/15 bg-[#160B2B]">
+            <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-3 md:px-8">
+              <button
+                type="button"
+                onClick={() => navigateToPage('home')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5B84B]/30 bg-[#1A0F30] px-3 py-1.5 text-xs font-semibold text-[#F2CF73] hover:bg-[#2B1A4D] cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {language === 'mr' ? 'मुख्य पानावर परत' : language === 'hi' ? 'मुख्य पृष्ठ पर वापस' : 'Back to Home'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSideMenuOpen(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#C7BBD6] hover:text-[#F2CF73] cursor-pointer"
+              >
+                <Menu className="h-3.5 w-3.5" />
+                सर्व पर्याय
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activePage === 'home' && (
         <section className="relative overflow-hidden">
           <div
             aria-hidden="true"
@@ -906,11 +1641,12 @@ export default function App() {
             {/* Balanced Split Hero */}
             <div className="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:gap-12">
               <div className="flex flex-col justify-center">
-                <div className="mb-5 flex items-center gap-3">
+                <div className="mb-5 flex flex-wrap items-center gap-3">
                   <BrandLogo size={42} />
                   <span className="font-display text-2xl font-semibold gold-text-gradient">
                     Magic Moment
                   </span>
+                  <CreatorBadge size="md" />
                 </div>
 
                 <h1
@@ -1005,8 +1741,10 @@ export default function App() {
             </div>
           </div>
         </section>
+        )}
 
         {/* Subtle Marquee Divider */}
+        {activePage === 'home' && (
         <div
           aria-hidden="true"
           className="overflow-hidden border-y border-[#E5B84B]/20 bg-[#1A0F30]/75 py-3"
@@ -1022,34 +1760,127 @@ export default function App() {
             )}
           </div>
         </div>
-
-        {/* Admin Approval Queue (only in verified Admin session) */}
-        {effectiveRole === 'admin' && (
-          <AdminApprovalQueue
-            language={language}
-            t={t}
-            requireApproval={requireApproval}
-            onToggleRequireApproval={() => setRequireApproval((v) => !v)}
-            pendingFriends={friends.filter((f) => f.approvalStatus === 'pending')}
-            pendingMemories={memories.filter((m) => m.approvalStatus === 'pending')}
-            pendingNotes={notes.filter((n) => n.approvalStatus === 'pending')}
-            onApproveFriend={(id) => void handleSetFriendApproval(id, 'approved')}
-            onRejectFriend={(id) => void handleSetFriendApproval(id, 'rejected')}
-            onApproveMemory={(id) => void handleSetMemoryApproval(id, 'approved')}
-            onRejectMemory={(id) => void handleSetMemoryApproval(id, 'rejected')}
-            onApproveNote={(id) => void handleSetNoteApproval(id, 'approved')}
-            onRejectNote={(id) => void handleSetNoteApproval(id, 'rejected')}
-            onApproveAll={() => void handleApproveAllPending()}
-          />
         )}
 
-        {/* Memory Gallery */}
+        {/* In-App Reminders Banner for Upcoming Approved Events */}
+        {(activePage === 'home' || activePage === 'events') && (
+        <EventRemindersBanner
+          events={events}
+          onPreviewCard={(ev) => setPreviewEvent(ev)}
+          onNotify={notify}
+        />
+        )}
+
+        {/* Friends Birthday Reminders & Closed-App Push Notifications */}
+        {(activePage === 'home' || activePage === 'birthdays' || activePage === 'friends') && (
+        <BirthdayRemindersBanner
+          friends={friends}
+          isAdmin={effectiveRole === 'admin'}
+          canViewPhones={effectiveRole !== 'blocked'}
+          onNotify={notify}
+        />
+        )}
+
+        {/* Admin Dashboard & Approval Queue (only in verified Admin session) */}
+        {effectiveRole === 'admin' && (activePage === 'home' || activePage === 'admin') && (
+          <>
+            <Suspense fallback={null}>
+              <AdminDashboard
+                members={members}
+                events={events}
+                onToggleBlockMember={(m) => void handleToggleBlockMember(m)}
+                onToggleCanPostMember={(m) => void handleToggleCanPostMember(m)}
+                onApproveEvent={(ev) => void handleApproveEvent(ev)}
+                onRejectEvent={(ev, reason) => void handleRejectEvent(ev, reason)}
+                onEditEvent={(ev) => {
+                  setEditingEvent(ev);
+                  setEventFormOpen(true);
+                }}
+                onPreviewEvent={(ev) => setPreviewEvent(ev)}
+                onOpenGuestList={(ev) => setGuestListEvent(ev)}
+              />
+            </Suspense>
+            <AdminApprovalQueue
+              language={language}
+              t={t}
+              requireApproval={requireApproval}
+              onToggleRequireApproval={() => {
+                const next = !requireApproval;
+                setRequireApproval(next);
+                if (isActiveAdmin) {
+                  void saveRequireApprovalSetting(next).catch(() => undefined);
+                }
+              }}
+              pendingFriends={friends.filter((f) => f.approvalStatus === 'pending')}
+              pendingMemories={memories.filter((m) => m.approvalStatus === 'pending')}
+              pendingNotes={notes.filter((n) => n.approvalStatus === 'pending')}
+              onApproveFriend={(id) => void handleSetFriendApproval(id, 'approved')}
+              onRejectFriend={(id) => void handleSetFriendApproval(id, 'rejected')}
+              onApproveMemory={(id) => void handleSetMemoryApproval(id, 'approved')}
+              onRejectMemory={(id) => void handleSetMemoryApproval(id, 'rejected')}
+              onApproveNote={(id) => void handleSetNoteApproval(id, 'approved')}
+              onRejectNote={(id) => void handleSetNoteApproval(id, 'rejected')}
+              onApproveAll={() => void handleApproveAllPending()}
+            />
+          </>
+        )}
+
+        {/* Family Events & Digital Invitation Cards */}
+        {(activePage === 'home' || activePage === 'events') && (
+        <FamilyEventsSection
+          events={events}
+          currentUid={user?.uid || ''}
+          isAdmin={effectiveRole === 'admin'}
+          isBlocked={Boolean(myProfile?.isBlocked)}
+          canPost={myProfile ? myProfile.canPost : true}
+          onAddEvent={() => {
+            setEditingEvent(null);
+            setEventFormOpen(true);
+          }}
+          onEditEvent={(ev) => {
+            setEditingEvent(ev);
+            setEventFormOpen(true);
+          }}
+          onDeleteEvent={(ev) => setDeleteEventTarget(ev)}
+          onPreviewCard={(ev) => setPreviewEvent(ev)}
+          onOpenGuestList={(ev) => setGuestListEvent(ev)}
+        />
+        )}
+
+        {/* Month-wise Marathi Event & Birthday Calendar (approved only) */}
+        {(activePage === 'home' || activePage === 'calendar' || activePage === 'birthdays') && (
+        <EventCalendar
+          events={events}
+          friends={friends}
+          canViewPhones={effectiveRole !== 'blocked'}
+          onPreviewCard={(ev) => setPreviewEvent(ev)}
+        />
+        )}
+
+        {/* Memory Gallery (Separate Photos & Videos) */}
+        {(activePage === 'home' || activePage === 'gallery' || activePage === 'videos') && (
         <MemoryGallery
           memories={memories}
           language={language}
           t={t}
           loading={loadingDrive}
           isAdmin={effectiveRole === 'admin'}
+          activeMediaType={
+            activePage === 'videos'
+              ? 'video'
+              : activePage === 'gallery'
+                ? 'image'
+                : galleryMediaTab
+          }
+          onChangeMediaType={(nextType) => {
+            setGalleryMediaTab(nextType);
+            if (activePage === 'gallery' && nextType === 'video') setActivePage('videos');
+            if (activePage === 'videos' && nextType === 'image') setActivePage('gallery');
+          }}
+          onStartPhotoSlideshow={() => {
+            setSlideshowStartIndex(0);
+            setSlideshowOpen(true);
+          }}
           onAddClick={() => {
             setEditingMemory(null);
             setFormOpen(true);
@@ -1065,10 +1896,15 @@ export default function App() {
           onApproveMemory={(id) => void handleSetMemoryApproval(id, 'approved')}
           onRejectMemory={(id) => void handleSetMemoryApproval(id, 'rejected')}
           onNotify={notify}
+          autoStraighten={autoStraighten}
+          onToggleAutoStraighten={handleToggleAutoStraighten}
+          autoOrientProgress={autoOrientProgress}
+          onRunAutoStraighten={() => void handleAutoStraightenPhotos(true)}
         />
+        )}
 
         {/* Photo Refresh Studio (photos only) */}
-        {photoMemories.length > 0 && (
+        {photoMemories.length > 0 && (activePage === 'home' || activePage === 'studio') && (
           <PhotoRefreshStudio
             memories={photoMemories}
             activeMemoryId={studioMemoryId}
@@ -1084,10 +1920,10 @@ export default function App() {
           />
         )}
 
-        {/* Musical Slideshow Studio */}
-        {visibleMemories.length > 0 && (
+        {/* Musical Slideshow Studio (Photos only) */}
+        {photoMemories.length > 0 && (activePage === 'home' || activePage === 'slideshow') && (
           <SlideshowSection
-            memories={visibleMemories}
+            memories={photoMemories}
             language={language}
             t={t}
             track={track}
@@ -1112,8 +1948,11 @@ export default function App() {
         )}
 
         {/* Friends Directory */}
+        {(activePage === 'home' || activePage === 'friends' || activePage === 'birthdays') && (
         <FriendsDirectory
           friends={friends}
+          members={members}
+          currentUid={user?.uid || ''}
           language={language}
           t={t}
           previewRole={effectiveRole}
@@ -1122,11 +1961,14 @@ export default function App() {
           requireApproval={requireApproval}
           onAddFriendsBatch={(batch) => void handleAddFriendsBatch(batch)}
           onUpdateFriend={(contact) => void handleUpdateFriend(contact)}
+          onUpdateMyPhonePrivacy={(fid, vis) => void handleUpdateMyPhonePrivacy(fid, vis)}
           onDeleteRequest={(contact) => setDeleteFriendTarget(contact)}
           onNotify={notify}
         />
+        )}
 
         {/* Friendship Wall */}
+        {(activePage === 'home' || activePage === 'notes') && (
         <FriendshipWall
           notes={notes}
           language={language}
@@ -1138,6 +1980,7 @@ export default function App() {
           onRejectNote={(id) => void handleSetNoteApproval(id, 'rejected')}
           onNotify={notify}
         />
+        )}
       </main>
 
       {/* Footer */}
@@ -1145,11 +1988,12 @@ export default function App() {
         <div className="mx-auto max-w-6xl px-5 py-12 md:px-8">
           <div className="flex flex-col justify-between gap-8 md:flex-row md:items-center">
             <div className="max-w-md space-y-3">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <BrandLogo size={28} />
                 <span className="font-display text-lg font-semibold text-[#F7E19C]">
                   Magic Moment
                 </span>
+                <CreatorBadge size="sm" />
               </div>
               <p className="font-display text-base leading-relaxed text-[#FAF5E9]">
                 “{t.footerQuote}”
@@ -1211,49 +2055,121 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Modals */}
-      {formOpen && (
-        <MemoryFormModal
-          language={language}
-          t={t}
-          initialMemory={editingMemory}
-          onUploadBatch={handleUploadBatch}
-          onUpdateMetadata={handleUpdateMetadata}
-          onNotify={notify}
-          onClose={() => {
-            setFormOpen(false);
-            setEditingMemory(null);
-          }}
-        />
-      )}
+      {/* Modals (lazy-loaded so initial boot stays fast) */}
+      <Suspense
+        fallback={
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+            <Loader2 className="h-8 w-8 animate-spin text-[#F2CF73]" />
+          </div>
+        }
+      >
+        {formOpen && (
+          <MemoryFormModal
+            language={language}
+            t={t}
+            initialMemory={editingMemory}
+            onUploadBatch={handleUploadBatch}
+            onUpdateMetadata={handleUpdateMetadata}
+            onNotify={notify}
+            autoStraighten={autoStraighten}
+            onClose={() => {
+              setFormOpen(false);
+              setEditingMemory(null);
+            }}
+          />
+        )}
 
-      {activeLightbox && (
-        <LightboxModal
-          memory={activeLightbox}
-          language={language}
-          t={t}
-          isAdmin={effectiveRole === 'admin'}
-          onEnsureFullMedia={handleEnsureFullMedia}
-          onClose={() => setLightboxId(null)}
-          onPrev={() => {
-            const nextIdx = (lightboxIndex - 1 + visibleMemories.length) % visibleMemories.length;
-            setLightboxId(visibleMemories[nextIdx]?.id ?? null);
-          }}
-          onNext={() => {
-            const nextIdx = (lightboxIndex + 1) % visibleMemories.length;
-            setLightboxId(visibleMemories[nextIdx]?.id ?? null);
-          }}
-          onToggleFavorite={(id) => void handleToggleFavorite(id)}
-          onRefresh={(mem) => void handleOpenInStudio(mem)}
-          onPlayFromHere={handlePlayFromMemory}
-          onEdit={(mem) => {
-            setEditingMemory(mem);
-            setFormOpen(true);
-          }}
-          onRotate={(mem) => void handleRotateMemory(mem)}
-          onDeleteRequest={(mem) => setDeleteTarget(mem)}
-        />
-      )}
+        {activeLightbox && (
+          <LightboxModal
+            memory={activeLightbox}
+            prevMemory={prevLightbox}
+            nextMemory={nextLightbox}
+            currentIndex={lightboxIndex}
+            totalCount={lightboxList.length}
+            language={language}
+            t={t}
+            isAdmin={effectiveRole === 'admin'}
+            onEnsureFullMedia={handleEnsureFullMedia}
+            onClose={() => setLightboxId(null)}
+            onPrev={() => {
+              const nextIdx = (lightboxIndex - 1 + lightboxList.length) % lightboxList.length;
+              setLightboxId(lightboxList[nextIdx]?.id ?? null);
+            }}
+            onNext={() => {
+              const nextIdx = (lightboxIndex + 1) % lightboxList.length;
+              setLightboxId(lightboxList[nextIdx]?.id ?? null);
+            }}
+            onToggleFavorite={(id) => void handleToggleFavorite(id)}
+            onRefresh={(mem) => void handleOpenInStudio(mem)}
+            onPlayFromHere={handlePlayFromMemory}
+            onEdit={(mem) => {
+              setEditingMemory(mem);
+              setFormOpen(true);
+            }}
+            onRotate={(mem) => void handleRotateMemory(mem)}
+            onDeleteRequest={(mem) => setDeleteTarget(mem)}
+          />
+        )}
+
+        {slideshowOpen && photoMemories.length > 0 && (
+          <SlideshowModal
+            memories={photoMemories}
+            startIndex={slideshowStartIndex}
+            language={language}
+            t={t}
+            track={track}
+            onChangeTrack={setTrack}
+            durationSec={durationSec}
+            transition={transition}
+            volume={volume}
+            onChangeVolume={setVolume}
+            shuffle={shuffle}
+            showCaptions={showCaptions}
+            showGoldFrame={showGoldFrame}
+            onEnsureFullMedia={handleEnsureFullMedia}
+            onClose={() => setSlideshowOpen(false)}
+          />
+        )}
+
+        {eventFormOpen && (
+          <EventFormModal
+            language={language}
+            initialEvent={editingEvent}
+            isAdmin={isActiveAdmin}
+            onSave={handleSaveEvent}
+            onClose={() => {
+              setEventFormOpen(false);
+              setEditingEvent(null);
+            }}
+            onNotify={notify}
+          />
+        )}
+
+        {previewEvent && (
+          <InvitationPreviewModal
+            event={previewEvent}
+            language={language}
+            canEdit={isActiveAdmin || previewEvent.ownerUid === user?.uid}
+            onSaveEdits={handleSaveCardEdits}
+            onClose={() => setPreviewEvent(null)}
+            onNotify={notify}
+          />
+        )}
+
+        {guestListEvent && (
+          <GuestListModal
+            event={guestListEvent}
+            language={language}
+            onClose={() => setGuestListEvent(null)}
+            onUpdatedCount={(eventId, count) => {
+              setEvents((prev) =>
+                prev.map((e) => (e.id === eventId ? { ...e, guestCount: count } : e))
+              );
+            }}
+            onNotify={notify}
+          />
+        )}
+      </Suspense>
 
       {deleteTarget && (
         <ConfirmModal
@@ -1281,23 +2197,19 @@ export default function App() {
         />
       )}
 
-      {slideshowOpen && visibleMemories.length > 0 && (
-        <SlideshowModal
-          memories={visibleMemories}
-          startIndex={slideshowStartIndex}
-          language={language}
-          t={t}
-          track={track}
-          onChangeTrack={setTrack}
-          durationSec={durationSec}
-          transition={transition}
-          volume={volume}
-          onChangeVolume={setVolume}
-          shuffle={shuffle}
-          showCaptions={showCaptions}
-          showGoldFrame={showGoldFrame}
-          onEnsureFullMedia={handleEnsureFullMedia}
-          onClose={() => setSlideshowOpen(false)}
+      {deleteEventTarget && (
+        <ConfirmModal
+          t={{
+            ...t,
+            confirmDelete: {
+              ...t.confirmDelete,
+              title: 'कार्यक्रम हटवायचा का?',
+              body: 'हा कार्यक्रम कायमचा हटवला जाईल.',
+            },
+          }}
+          itemName={deleteEventTarget.honoreeName || deleteEventTarget.hostName}
+          onConfirm={() => void handleConfirmDeleteEvent()}
+          onCancel={() => setDeleteEventTarget(null)}
         />
       )}
 

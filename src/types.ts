@@ -16,6 +16,20 @@ export type MusicTrackId = 'golden_nostalgia' | 'friendship_waltz' | 'evening_br
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
+export type PhoneVisibility = 'all' | 'admin_only' | 'selected' | 'none';
+
+export type EventType =
+  | 'birthday'
+  | 'wedding'
+  | 'anniversary'
+  | 'puja'
+  | 'vastushanti'
+  | 'naamkaran'
+  | 'munj'
+  | 'sakharpuda'
+  | 'gruhpravesh'
+  | 'other';
+
 export interface PhotoAdjustments {
   brightness: number; // 50 - 150
   contrast: number; // 50 - 160
@@ -48,6 +62,7 @@ export type MediaType = 'image' | 'video';
 
 export interface MemoryItem {
   id: string;
+  ownerUid?: string;
   title: LocalizedText;
   story: LocalizedText;
   year: string;
@@ -75,6 +90,7 @@ export interface MemoryItem {
 
 export interface FriendshipNote {
   id: string;
+  ownerUid?: string;
   author: string;
   batch: string;
   message: LocalizedText;
@@ -85,6 +101,7 @@ export interface FriendshipNote {
 
 export interface FriendContact {
   id: string;
+  ownerUid?: string;
   name: string;
   phone: string;
   village: string;
@@ -94,7 +111,59 @@ export interface FriendContact {
   isBlocked: boolean;
   canViewOthersPhones: boolean;
   hideMyPhone: boolean;
+  phoneVisibility?: PhoneVisibility;
+  allowedViewerUids?: string[];
+  birthDate?: string; // YYYY-MM-DD
   approvalStatus: ApprovalStatus;
   createdAt: number;
 }
 
+export interface MemberProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  isBlocked: boolean;
+  canPost: boolean;
+  role: 'admin' | 'member';
+  createdAt: number;
+  lastActiveAt: number;
+}
+
+export interface FamilyEvent {
+  id: string;
+  ownerUid: string;
+  ownerEmail?: string;
+  eventType: EventType;
+  hostName: string;
+  honoreeName: string;
+  eventDate: string; // YYYY-MM-DD
+  eventDay: string;
+  eventTime: string;
+  venue: string;
+  fullAddress: string;
+  inviterName: string;
+  contactPhone: string;
+  specialInfo: string;
+  cardTitle: string;
+  cardBlessing: string;
+  cardTheme: string;
+  photoDriveFileId?: string;
+  photoUrl?: string;
+  approvalStatus: ApprovalStatus;
+  rejectionReason: string;
+  guestCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface InviteeRecord {
+  id: string;
+  ownerUid: string;
+  name: string;
+  phone: string;
+  village: string;
+  address: string;
+  familyCount: number;
+  sourceFile: string;
+  createdAt: number;
+}

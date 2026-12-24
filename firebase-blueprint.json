@@ -1,0 +1,227 @@
+{
+  "entities": {
+    "Memory": {
+      "title": "Memory",
+      "description": "Shared photo or video metadata referencing a file stored in Google Drive.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "driveFileId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driveThumbnail": { "type": "string", "maxLength": 1024 },
+        "title": { "type": "object", "description": "Localized title map { mr, hi, en }" },
+        "story": { "type": "object", "description": "Localized story map { mr, hi, en }" },
+        "location": { "type": "object", "description": "Localized location map { mr, hi, en }" },
+        "year": { "type": "string", "maxLength": 12 },
+        "category": { "type": "string", "enum": ["classroom", "picnic", "farewell", "festivals", "reunion"] },
+        "friends": { "type": "array", "description": "Bounded list of friend names (max 30)" },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "originalSize": { "type": "number" },
+        "compressedSize": { "type": "number" },
+        "rotation": { "type": "number", "enum": [0, 90, 180, 270] },
+        "isFavorite": { "type": "boolean" },
+        "frame": { "type": "string", "enum": ["none", "gold", "royal", "polaroid", "antique"] },
+        "adjustments": { "type": "object", "description": "Photo filter adjustment values" },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerUid", "driveFileId", "title", "story", "location", "year",
+        "category", "friends", "mediaType", "mimeType", "fileName",
+        "originalSize", "compressedSize", "rotation", "isFavorite",
+        "frame", "adjustments", "approvalStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "FriendshipNote": {
+      "title": "FriendshipNote",
+      "description": "Shared reunion message on the Friendship Wall.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "batch": { "type": "string", "maxLength": 50 },
+        "message": { "type": "object", "description": "Localized message map { mr, hi, en }" },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "author", "batch", "message", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "FriendPublic": {
+      "title": "FriendPublic",
+      "description": "Non-PII directory entry for an alumnus/friend (phone numbers are isolated in the private subcollection).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "village": { "type": "string", "maxLength": 100 },
+        "currentLocation": { "type": "string", "maxLength": 120 },
+        "school": { "type": "string", "maxLength": 120 },
+        "isBlocked": { "type": "boolean" },
+        "canViewOthersPhones": { "type": "boolean" },
+        "hideMyPhone": { "type": "boolean" },
+        "phoneVisibility": { "type": "string", "enum": ["all", "admin_only", "selected", "none"] },
+        "allowedViewerUids": { "type": "array", "description": "Max 50 member UIDs allowed to see phone when phoneVisibility is 'selected'" },
+        "birthDate": { "type": "string", "maxLength": 10, "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$", "description": "Optional friend birth date in YYYY-MM-DD format" },
+        "hasPhone": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerUid", "name", "village", "currentLocation", "school",
+        "isBlocked", "canViewOthersPhones", "hideMyPhone", "hasPhone",
+        "approvalStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "FriendPrivateContact": {
+      "title": "FriendPrivateContact",
+      "description": "Isolated PII document storing the phone number for a friend entry.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "phone", "createdAt", "updatedAt"]
+    },
+    "MemberProfile": {
+      "title": "MemberProfile",
+      "description": "Registered member account profile with admin-controlled block and posting flags.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "isBlocked": { "type": "boolean" },
+        "canPost": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastActiveAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "isBlocked", "canPost", "role", "createdAt", "lastActiveAt"]
+    },
+    "FamilyEvent": {
+      "title": "FamilyEvent",
+      "description": "Member family event with digital invitation metadata and admin approval workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "eventType": {
+          "type": "string",
+          "enum": ["birthday", "wedding", "anniversary", "puja", "vastushanti", "naamkaran", "munj", "sakharpuda", "gruhpravesh", "other"]
+        },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "honoreeName": { "type": "string", "maxLength": 180 },
+        "eventDate": { "type": "string", "maxLength": 12 },
+        "eventDay": { "type": "string", "maxLength": 30 },
+        "eventTime": { "type": "string", "maxLength": 60 },
+        "venue": { "type": "string", "maxLength": 180 },
+        "fullAddress": { "type": "string", "maxLength": 400 },
+        "inviterName": { "type": "string", "maxLength": 150 },
+        "contactPhone": { "type": "string", "maxLength": 20 },
+        "specialInfo": { "type": "string", "maxLength": 1000 },
+        "cardTitle": { "type": "string", "maxLength": 150 },
+        "cardBlessing": { "type": "string", "maxLength": 200 },
+        "cardTheme": { "type": "string", "maxLength": 40 },
+        "photoDriveFileId": { "type": "string", "maxLength": 128 },
+        "photoUrl": { "type": "string", "maxLength": 1024 },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "rejectionReason": { "type": "string", "maxLength": 400 },
+        "guestCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerUid", "eventType", "hostName", "honoreeName", "eventDate", "eventDay",
+        "eventTime", "venue", "fullAddress", "inviterName", "contactPhone", "specialInfo",
+        "cardTitle", "cardBlessing", "cardTheme", "approvalStatus", "rejectionReason",
+        "guestCount", "createdAt", "updatedAt"
+      ]
+    },
+    "Invitee": {
+      "title": "Invitee",
+      "description": "Private guest list row visible only to the event owner and admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "village": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 300 },
+        "familyCount": { "type": "number" },
+        "sourceFile": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "phone", "village", "address", "familyCount", "sourceFile", "createdAt", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global moderation settings managed by admins.",
+      "type": "object",
+      "properties": {
+        "requireApproval": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requireApproval", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized admin user record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/Memory" },
+      "description": "Shared reunion memories metadata pointing to Google Drive media files."
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/FriendshipNote" },
+      "description": "Shared friendship wall messages."
+    },
+    "/friends/{friendId}": {
+      "schema": { "$ref": "#/entities/FriendPublic" },
+      "description": "Shared alumni directory public metadata without phone PII."
+    },
+    "/friends/{friendId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/FriendPrivateContact" },
+      "description": "Isolated PII document holding friend phone number (docId must be 'contact')."
+    },
+    "/members/{uid}": {
+      "schema": { "$ref": "#/entities/MemberProfile" },
+      "description": "Registered member profiles with block/posting control managed by admins."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/FamilyEvent" },
+      "description": "Member family events and Marathi digital invitation details."
+    },
+    "/events/{eventId}/invitees/{inviteeId}": {
+      "schema": { "$ref": "#/entities/Invitee" },
+      "description": "Strictly private invited guest list rows accessible only by event owner and admin."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Global app moderation configuration (settingId must be 'app')."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Additional authorized admin UIDs managed by the bootstrapped owner admin."
+    }
+  }
+}
